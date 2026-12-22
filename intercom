@@ -93,8 +93,8 @@ accent =
 language = auto
 # the intercom in the menu: 3d (turning), static, braille, braille_static or off
 animation = 3d
-# the key that opens and closes the menu: a letter, after the prefix, or C-Space, M-w, F5... alone; empty = none
-key = w
+# the key that opens and closes the menu, by itself: C-Space, M-w, F5...; empty = none
+key = C-Space
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
 
@@ -103,7 +103,7 @@ labels = no
 # tablet = 100.64.0.1, touch
 """  # the config `edit` starts from when there is none: the defaults, as in the README
 DEFAULTS = {"theme": "claude", "accent": "", "language": "auto", "animation": "3d"}  # lobby's config has them too
-OWN_DEFAULTS = {"labels": "no", "key": "w"}
+OWN_DEFAULTS = {"labels": "no", "key": "C-Space"}
 
 
 def load_config():
@@ -606,20 +606,21 @@ def last_window(session):
     return int(out[0]) if out else None
 
 
-def alone(key):
-    """C-Space, M-w, F5: keys pressed by themselves. A plain one, as w, comes after tmux's prefix."""
-    return re.match(r"([CMS]-|F\d)", key)
+def menu_key(cfg):
+    """The key of the menu, or "" for none. It works without tmux's prefix, so it can't be one you type text with."""
+    key = cfg.get("intercom", "key").strip()
+    return key if re.match(r"([CM]-|F\d)", key) else ""
 
 
 def bind_key(key):
     """The key that opens the menu. The one set before, if another, goes."""
-    old, new = tmux("show", "-gqv", "@ic_key").split(), ["root" if alone(key) else "prefix", key] if key else []
-    if len(old) == 2 and old != new:
-        tmux("unbind", "-T", *old)
-    if new:
-        tmux("bind", "-N", "Open the intercom menu", "-T", *new, "run-shell", "-b",
+    old = tmux("show", "-gqv", "@ic_key").strip()
+    if old and old != key:
+        tmux("unbind", "-n", old)
+    if key:
+        tmux("bind", "-n", "-N", "Open the intercom menu", key, "run-shell", "-b",
              "#{q:@intercom} popup #{q:client_name} #{q:session_name}")
-    tmux("set", "-g", "@ic_key", " ".join(new))
+    tmux("set", "-g", "@ic_key", key)
 
 
 def key_code(key):
@@ -636,7 +637,7 @@ def key_code(key):
 def theme():
     """The tab bar in tmux.conf and folders.conf reads its colours and layout from these options."""
     cfg = load_config()
-    bind_key(cfg.get("intercom", "key").strip())
+    bind_key(menu_key(cfg))
     _, bar, _ = load_theme(cfg.get(LOOK, "theme"))
     for key, value in {**palette(cfg), "layout": bar["layout"]}.items():
         tmux("set", "-g", f"@ic_{key}", str(value))
@@ -894,8 +895,7 @@ class Menu:
                         next((k + 1 for k, win in enumerate(self.wins) if win[1]), 0))
         prefix = tmux("show", "-gv", "prefix").strip()
         self.prefix, self.after_prefix = key_code(prefix), False
-        key = self.cfg.get("intercom", "key").strip()
-        self.key, self.key_alone = key_code(key), alone(key)
+        self.key = key_code(menu_key(self.cfg))
         self.scroll = 0
         self.dialog = None  # {"text", "yes", "do", "pick", "rects", "box"}
         self.message = ""
@@ -1382,15 +1382,13 @@ class Menu:
     def on_key(self, k):
         """True when the menu should close."""
         self.armed = None
-        if self.key_alone and k == self.key:
+        if k == self.key:
             return True
-        if k == self.prefix:  # the keys tmux has after its prefix do the same here, the menu's own one closes it
+        if k == self.prefix:  # the keys tmux has after its prefix do the same here
             self.after_prefix = True
             return False
         if self.after_prefix:
             self.after_prefix = False
-            if not self.key_alone and k == self.key:
-                return True
             if k == ord("c"):
                 tmux("new-window", "-t", f"={self.session}:")
                 return True
@@ -1594,6 +1592,8 @@ def check():
     print("devices:", devices(cfg) or "none")
     for problem in load_theme(cfg.get(LOOK, "theme"))[2]:
         print("theme:", problem)
+    if cfg.get("intercom", "key").strip() != menu_key(cfg):
+        print("key: it has to be one like C-Space, M-w or F5, not", cfg.get("intercom", "key"))
     assert all(len(t) == 6 and all(0 <= c < 256 for c in t) for t in THEMES.values()), "six xterm-256 colours a theme"
     ours = THEME_DIRS[1:]  # a theme of the user's with the same name must not count here
     for f in ours[0].glob("*.ini"):
@@ -1627,7 +1627,9 @@ def check():
     assert "".join(c[0] for c in row) == "ab日#[x +" and len(row) == 9 and row[1][1:] == [(-1, 2, 0), "left"] \
         and row[8][2] == "window|3", row
     assert [key_code(k) for k in ("C-Space", "C-b", "w", "Up", "")] == [0, 2, ord("w"), None, None]
-    assert alone("C-Space") and alone("F5") and not alone("w") and not alone("F")
+    for key, works in (("C-Space", True), ("F5", True), ("w", False), ("", False)):
+        parsed.read_dict({"intercom": {"key": key}})
+        assert bool(menu_key(parsed)) == works, key
     session = tmux("display", "-p", "#{session_name}").strip() if shutil.which("tmux") else ""
     if session:
         wins = windows(session)

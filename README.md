@@ -13,7 +13,7 @@ tablet and the phone.
   The red `X` asks `close?`; a second tap within 4 seconds closes the window.
 - **On a narrow screen**, when the tabs don't fit, the bar shows the current window: a tap on it opens the menu.
 - **Window menu** over the terminal: open, close, add windows, with the folder and program of each.
-  It opens with `☰` or `prefix` `w`, and closes with the same: `☰` turns into `×`. A tap outside closes it too.
+  It opens with `☰` or `ctrl-space`, and closes with the same: `☰` turns into `×`. A tap outside closes it too.
   Under 80 columns it takes all the page, above the bar.
 - **Touch and keyboard**: devices you mark as touch get rows three lines high, swipe to scroll and big buttons;
   the others get one-line rows. The keys work everywhere.
@@ -56,10 +56,10 @@ With iTerm2 on the Mac the windows can be native tabs: set the profile's command
 
 ## Keys
 
-`prefix` `w` (`ctrl-b` `w`, if you haven't changed the prefix) opens the menu; `key` in the config changes it: a letter
-comes after the prefix, `C-Space`, `M-w` or `F5` work by themselves, in one press, but no program in tmux gets that
-key any more. `prefix` `w` was tmux's own window list, still there with `prefix` `s`. With a keyboard the menu starts on the window you used
-before, so `prefix` `w` `enter` goes back and forth between two windows. In the menu:
+`ctrl-space` opens the menu and closes it; `key` in the config changes it. It works without tmux's prefix, so the
+programs in tmux don't get that key any more. If it is your prefix, or macOS or iPadOS keeps it to change the input
+language, choose another one, as `M-w` or `F5`. With a keyboard the menu starts on the window you used before, so
+`ctrl-space` `enter` goes back and forth between two windows. In the menu:
 
 | key | does |
 | --- | --- |
@@ -87,8 +87,8 @@ accent =
 language = auto
 # the intercom in the menu: 3d (turning), static, braille, braille_static or off
 animation = 3d
-# the key that opens and closes the menu: a letter, after the prefix, or C-Space, M-w, F5... alone; empty = none
-key = w
+# the key that opens and closes the menu, by itself: C-Space, M-w, F5...; empty = none
+key = C-Space
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
 
