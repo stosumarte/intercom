@@ -103,6 +103,8 @@ animation = 3d
 key = C-Space
 # on the Mac: yes = iTerm native tabs, all the devices in sync; no = the tab bar, each device on its own window
 iterm_tabs = yes
+# the editor for this file in a terminal: from a phone or a tablet, or without a desktop one. Empty = the menu asks
+terminal_editor =
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
 
@@ -111,8 +113,12 @@ labels = no
 # tablet = 100.64.0.1, touch
 ```
 
-The menu's settings open it with `e`, in the editor of tmux's `editor` option: `$EDITOR`, or
-`set -s editor "code --wait"` in `~/.tmux.conf`. An app like VS Code opens on the computer, so over SSH it is `vi`. If you change it elsewhere, `tmux source-file ~/.tmux.conf`. `intercom --check` prints what it reads.
+The menu's settings open it with `e`. On the computer that is the desktop editor, if you set one as tmux's `editor`
+option: `set -s editor "code --wait"` in `~/.tmux.conf`. From a phone or a tablet, or without a desktop one, it is
+`terminal_editor`: the menu asks which one the first time it opens, among those installed (nano, vim, nvim, micro,
+hx, emacs).
+
+If you change the config elsewhere, `tmux source-file ~/.tmux.conf`. `intercom --check` prints what it reads.
 
 ## Themes
 
@@ -160,8 +166,8 @@ orange while the session waits for you. Without it, Claude Code's own title stay
 ## Working on it
 
 - Never `switch-client` from a hook: iTerm reads it as a session change and closes its tabs.
-- Never one grouped session per device: iTerm sends `select-window` without a session, and a click on the Mac
-  moves the tablet.
+- With iTerm native tabs, never one grouped session per device: iTerm sends `select-window` without a session, and
+  a click on the Mac moves the tablet.
 - Whatever `run-shell` starts must exit 0, or the error shows up on another device's screen.
 
 To release, bump `__version__` in `intercom` and push to main: CI runs `intercom --check`, publishes the release

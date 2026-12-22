@@ -49,7 +49,10 @@ IT = {  # English text -> Italian; {names} must match
     "window {i} closed": "finestra {i} chiusa", "{name} removed": "{name} tolto", "saved": "salvato",
     "move": "muovi", "open": "apri", "new": "nuova", "change": "cambia", "choose": "scegli",
     "exit": "esci", "back": "indietro", "settings": "impostazioni", "search": "cerca",
-    "edit config": "modifica config",
+    "edit config": "modifica config", "skip": "salta", "terminal editor": "editor da terminale",
+    "Which editor in the terminal?": "Quale editor nel terminale?",
+    "For the config, from a phone or without a desktop editor.":
+        "Per il config, dal telefono o senza un editor desktop.",
     "nothing found": "niente con questo nome",
     "ITERM NATIVE TABS?": "TAB NATIVI DI ITERM?", "yes, all in sync": "sì, tutti insieme",
     "no, each its own": "no, ognuno il suo", "use iTerm native tabs?": "usare i tab nativi di iTerm?",
@@ -106,6 +109,8 @@ animation = 3d
 key = C-Space
 # on the Mac: yes = iTerm native tabs, all the devices in sync; no = the tab bar, each device on its own window
 iterm_tabs = yes
+# the editor for this file in a terminal: from a phone or a tablet, or without a desktop one. Empty = the menu asks
+terminal_editor =
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
 
@@ -114,7 +119,7 @@ labels = no
 # tablet = 100.64.0.1, touch
 """  # the config `edit` starts from when there is none: the defaults, as in the README
 DEFAULTS = {"theme": "claude", "accent": "", "language": "auto", "animation": "3d"}  # lobby's config has them too
-OWN_DEFAULTS = {"labels": "no", "key": "C-Space", "iterm_tabs": "yes"}
+OWN_DEFAULTS = {"labels": "no", "key": "C-Space", "iterm_tabs": "yes", "terminal_editor": ""}
 
 
 def load_config():
@@ -626,9 +631,10 @@ def last_window(session):
 
 
 def menu_key(cfg):
-    """The key of the menu, or "" for none. It works without tmux's prefix, so it can't be one you type text with."""
+    """The key of the menu, or "" for none. It works without tmux's prefix, so it can't be one you type text with,
+    and the menu has to recognize it too, to close."""
     key = cfg.get("intercom", "key").strip()
-    return key if re.match(r"([CM]-|F\d)", key) else ""
+    return key if re.match(r"([CM]-|F\d)", key) and key_code(key) is not None else ""
 
 
 def bind_key(key):
@@ -687,20 +693,58 @@ def close_tab(client, session, index):
 APPS = {"code", "code-insiders", "codium", "cursor", "windsurf", "zed", "subl", "mate", "bbedit"}
 
 
-def editor(addr=""):
-    """(command, is an app) of tmux's `editor`: $VISUAL or $EDITOR when tmux started, else vi. An app opens on the
-    computer: a device that comes from another address gets vi."""
-    cmd = shlex.split(tmux("show", "-sv", "editor").strip()) or ["vi"]
-    app = os.path.basename(cmd[0]) in APPS
-    return (["vi"], False) if app and addr else (cmd, app)
+EDITORS = ["nano", "vim", "nvim", "micro", "hx", "emacs -nw"]  # those the menu offers, if installed
+
+
+def words(command):
+    try:
+        return shlex.split(command)
+    except ValueError:  # a quote left open
+        return command.split()
+
+
+def is_app(cmd):
+    return bool(cmd) and os.path.basename(cmd[0]) in APPS
+
+
+def tmux_editor():
+    """tmux's `editor`: $VISUAL or $EDITOR when tmux started, else vi."""
+    return words(tmux("show", "-sv", "editor").strip()) or ["vi"]
+
+
+def editor(cfg, addr=""):
+    """(command, is an app). A desktop app set as tmux's `editor` opens on the computer; a device that comes from
+    another address, or a computer without one, gets `terminal_editor`."""
+    desktop = tmux_editor()
+    if is_app(desktop) and not addr:
+        return desktop, True
+    for cmd in (words(cfg.get("intercom", "terminal_editor")), desktop):
+        if cmd and not is_app(cmd) and shutil.which(cmd[0]):
+            return cmd, False
+    return ["vi"], False
+
+
+def terminal_editors():
+    """The ones to choose from, and the position of the one in use: tmux's, if it isn't an app."""
+    found = [e for e in EDITORS if shutil.which(e.split()[0])] or ["vi"]
+    cmd = tmux_editor()
+    if is_app(cmd) or not shutil.which(cmd[0]):
+        return found, 0
+    name = os.path.basename(cmd[0])
+    at = next((k for k, e in enumerate(found) if e.split()[0] == {"vi": "vim"}.get(name, name)), None)
+    return (found, at) if at is not None else ([shlex.join(cmd), *found], 0)
+
+
+def create_config():
+    if not CONFIG.exists():
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG.write_text(TEMPLATE)
 
 
 def edit(client=""):
     """The config in the editor; once it is closed, what was saved takes effect."""
-    cmd, app = editor(client_address(client) if client else "")
-    if not CONFIG.exists():
-        CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG.write_text(TEMPLATE)
+    cmd, app = editor(load_config(), client_address(client) if client else "")
+    create_config()
     before = CONFIG.read_text()
     subprocess.run([*cmd, str(CONFIG)], stdout=subprocess.DEVNULL if app else None)  # run-shell would show it
     if CONFIG.read_text() != before:
@@ -711,10 +755,21 @@ def edit(client=""):
 # ── one session, many devices ─────────────────────────────────────────────────────────
 
 MAIN = "main"  # the shared session
+GROUP = "#{?session_group,#{session_group},#{session_name}}"  # of a session: the shared one's name, for a view of it
 
 
 def iterm_tabs(cfg):
     return cfg.get("intercom", "iterm_tabs").strip().lower() != "no"
+
+
+def close_views():
+    """The devices that still have a session of their own, from before the option became yes, move to the shared one."""
+    for line in tmux("list-sessions", "-F", f"#{{session_id}} #{{session_name}} {GROUP}").splitlines():
+        view, name, of = line.split(" ", 2)
+        if of == MAIN != name:
+            for client in tmux("list-clients", "-t", view, "-F", "#{client_name}").splitlines():
+                tmux("switch-client", "-c", client, "-t", f"={MAIN}")
+            tmux("kill-session", "-t", view)  # its windows are those of the shared one: they stay
 
 
 def attach():
@@ -726,6 +781,7 @@ def attach():
     tm = shutil.which("tmux") or sys.exit("intercom attach: tmux not found")
     go = lambda *args: os.execv(tm, ["tmux", *args])
     if iterm_tabs(load_config()):
+        close_views()
         if os.environ.get("TERM_PROGRAM") == "iTerm.app" and not os.environ.get("SSH_CONNECTION"):
             go("-CC", "new-session", "-A", "-D", "-s", MAIN)
         go("new-session", "-A", "-s", MAIN)
@@ -733,14 +789,14 @@ def attach():
         tmux("new-session", "-d", "-s", MAIN)
     tmux("set", "-t", f"={MAIN}:", "destroy-unattached", "off")
     # iTerm's native tabs, still open since before the change, get confused by the other sessions of a group
-    if "1" in tmux("list-clients", "-F", "#{client_control_mode}").split():
+    if f"1 {MAIN}" in tmux("list-clients", "-F", f"#{{client_control_mode}} {GROUP}").splitlines():
         go("attach-session", "-t", f"={MAIN}")
     go("new-session", "-t", MAIN, ";", "set", "destroy-unattached", "on")
 
 
 def group(session):
     """The name of the shared session, for one that a device has of its own."""
-    out = tmux("display", "-p", "-t", f"={session}:", "#{?session_group,#{session_group},#{session_name}}")
+    out = tmux("display", "-p", "-t", f"={session}:", GROUP)
     return out.strip() or session
 
 
@@ -856,8 +912,10 @@ class Behind:
         return out.rstrip("\n").split("\t")
 
     def load(self):
-        w, h, status, position, style, line = self.ask("#{client_width}", "#{client_height}", "#{status}",
-                                                       "#{status-position}", "#{status-style}", "#{pane-border-style}")
+        # the window in the picture: another device may change the current one while the menu is open
+        w, h, self.window, status, position, style, line = self.ask(
+            "#{client_width}", "#{client_height}", "#{window_index}", "#{status}", "#{status-position}",
+            "#{status-style}", "#{pane-border-style}")
         self.w, self.h = int(w), int(h)
         self.bar_rows = {"off": 0, "on": 1}.get(status) if not status.isdigit() else int(status)
         self.bar_y = 0 if position == "top" else self.h - self.bar_rows
@@ -947,13 +1005,12 @@ class Menu:
         self.name = group(session)
         self.cfg = load_config()
         self.addr = client_address(client)
-        self.page = "windows"  # or "settings"
         self.query = None  # bytes typed after "/"
-        self.load()
-        # with a keyboard the cursor starts on the window used before: the key, then enter, goes back and forth
-        last = None if self.touch else last_window(session)
-        self.cur = next((k + 1 for k, win in enumerate(self.wins) if win[0] == last),
-                        next((k + 1 for k, win in enumerate(self.wins) if win[1]), 0))
+        self.start()
+        if not self.cfg.get("intercom", "terminal_editor").strip():  # the first time: which editor?
+            self.page = "editor"
+            self.load()
+            self.cur = terminal_editors()[1]
         prefix = tmux("show", "-Av", "-t", f"={session}:", "prefix").strip()  # of the session, or else the global
         self.prefix, self.after_prefix = key_code(prefix), False
         self.key = key_code(menu_key(self.cfg))
@@ -971,6 +1028,14 @@ class Menu:
         self.place()
         self.ramps = {"body": ramp(245), "dark": ramp(238), "off": ramp(253), "lit": ramp(p["accent"])}
         self.animating = False
+
+    def start(self):
+        self.page = "windows"  # or "settings", or "editor", the question of the first time
+        self.load()
+        # with a keyboard the cursor starts on the window used before: the key, then enter, goes back and forth
+        last = None if self.touch else last_window(self.session)
+        self.cur = next((k + 1 for k, win in enumerate(self.wins) if win[0] == last),
+                        next((k + 1 for k, win in enumerate(self.wins) if win[1]), 0))
 
     @property
     def touch(self):
@@ -1008,6 +1073,8 @@ class Menu:
             self.items = [win for win in self.wins if all(q in " ".join(map(str, win[2:])).lower() for q in words)]
         elif self.page == "windows":
             self.items = [None] + self.wins  # None = + NEW WINDOW
+        elif self.page == "editor":
+            self.items = [("editor", cmd) for cmd in terminal_editors()[0]]
         else:
             table = devices(self.cfg)
             self.items = [("anim",)] + [("iterm",)] * (sys.platform == "darwin") + [("device", name) for name in table]
@@ -1055,6 +1122,8 @@ class Menu:
                 self.put(y, 0, ("▀▄" * lw)[:lw], self.mix("back_texture", "back"))
         else:
             self.put(1 if compact else 2, 3, "─" * (lw - 6), self.color(LINE))
+        if self.page == "editor":
+            self.put(1, 3, T("Which editor in the terminal?") + " ", curses.A_BOLD, width=lw - 4)
         if self.query is not None:
             x = self.put(1, 3, "/ ", self.color(ACCENT, bold=True))
             x = self.put(1, x, self.query.decode("utf-8", "ignore"), curses.A_BOLD, width=lw - 8)
@@ -1076,6 +1145,8 @@ class Menu:
             sel = self.scroll + k == self.cur
             if self.page == "windows":
                 self.draw_window(y, tall, lw, item, sel)
+            elif self.page == "editor":
+                self.draw_editor(y, tall, lw, item, sel)
             else:
                 self.draw_device(y, tall, lw, item, sel)
         if self.page == "settings" and top + len(self.items) * tall < bottom:
@@ -1134,6 +1205,9 @@ class Menu:
         elif item[0] == "anim":
             title, sub, text = T("animation"), "", T("The intercom below: 3D in colour, still, braille dots or none. "
                                                      "The same on every device.")
+        elif item[0] == "editor":
+            title, sub, text = T("terminal editor"), item[1], T(
+                "For the config, from a phone or without a desktop editor.")
         elif item[0] == "iterm":
             title, sub, text = T("use iTerm native tabs?"), "", T(
                 "yes: every device shows the same window, and moves with the others. no: the Mac has this bar "
@@ -1169,7 +1243,8 @@ class Menu:
         day, month = DAYS[LANG][now.tm_wday], MONTHS[LANG][now.tm_mon - 1]
         date = f"{day} {now.tm_mday} {month}" if LANG == "it" else f"{day} {month} {now.tm_mday}"
         n = len(self.wins)
-        what = T("{n} window" if n == 1 else "{n} windows", n=n) if self.page == "windows" else T("settings")
+        what = T("{n} window" if n == 1 else "{n} windows", n=n) if self.page == "windows" else T(
+            "settings" if self.page == "settings" else "terminal editor")
         info, clock = f"{self.name} · {what}", f"{date} · {hhmm}  "
         room = w - len("  ◆ intercom   ")
         if room < len(info) + len(clock) + 2:
@@ -1245,6 +1320,15 @@ class Menu:
     def iterm_value(self):
         return T("yes, all in sync" if iterm_tabs(self.cfg) else "no, each its own")
 
+    def draw_editor(self, y, tall, lw, item, sel):
+        path = shutil.which(item[1].split()[0]) or ""
+        if self.folders and tall == 3:
+            self.draw_tab(y, lw, item, sel, item[1], path)
+            return
+        mid = self.row_bar(y, tall, lw, sel)
+        self.put(mid, 3, item[1], self.color(ACCENT, sel, True))
+        self.put(mid, 15, path, self.color(DIM, sel), width=lw - 17)
+
     def draw_device(self, y, tall, lw, item, sel):
         table = devices(self.cfg)
         if self.folders and tall == 3:
@@ -1289,6 +1373,8 @@ class Menu:
             return [("←→", "move"), ("⏎", "choose"), ("esc", "cancel")]
         if self.page == "settings":
             return [("↑↓", "move"), ("⏎", "change"), ("x", "remove"), ("e", "edit config"), ("esc", "back")]
+        if self.page == "editor":
+            return [("↑↓", "move"), ("⏎", "choose"), ("esc", "skip")]
         if self.query is not None:
             return [("↑↓", "move"), ("⏎", "open"), ("esc", "back")]
         return [("↑↓", "move"), ("⏎", "open"), ("/", "search"), ("n", "new"), ("x", "close"), ("c", "settings"),
@@ -1383,10 +1469,6 @@ class Menu:
             self.cur = max(0, min(self.cur, len(self.items) - 1))
         return not self.wins  # no windows left: nothing to show
 
-    def active(self):
-        """The window on the screen now: another device may have changed it since the list was read."""
-        return tmux("display", "-p", "-t", f"={self.session}:", "#{window_index}").strip()
-
     def close(self, i):
         tmux("kill-window", "-t", f"={self.session}:{i}")
         self.message = T("window {i} closed", i=i)
@@ -1439,6 +1521,14 @@ class Menu:
             name = self.items[pos][1]
             self.ask(T("Remove {name}?", name=name), "remove", lambda: self.remove_device(name))
 
+    def choose_editor(self, pos):
+        """The answer to the question of the first time; it is saved, so it isn't asked again."""
+        create_config()
+        cmd = self.items[pos][1]
+        self.save(T("saved"), "intercom", "terminal_editor", cmd)
+        self.scroll = 0
+        self.start()
+
     def go(self, page):
         self.page, self.cur, self.scroll, self.message, self.query = page, 0, 0, "", None
         self.load()
@@ -1447,6 +1537,9 @@ class Menu:
         """A row chosen: True when the menu should close."""
         if self.page == "settings":
             self.change(pos)
+            return False
+        if self.page == "editor":
+            self.choose_editor(pos)
             return False
         item = self.items[pos]
         if item is None:
@@ -1475,7 +1568,7 @@ class Menu:
                 tmux(does, "-t", f"={self.session}:")
                 return True
             if k == ord("&"):
-                i = self.active()
+                i = self.behind.window
                 self.ask(T("Close window {i}?", i=i), "close", lambda: self.close(i))
                 return False
         if self.dialog:
@@ -1499,6 +1592,9 @@ class Menu:
             if self.page == "settings":
                 self.go("windows")
                 return False
+            if self.page == "editor":
+                self.choose_editor(terminal_editors()[1])
+                return False
             return True
         if not self.items:
             return False
@@ -1520,7 +1616,7 @@ class Menu:
             self.go("settings")
         elif self.page == "settings" and k == ord("e"):
             cmd = shlex.join([sys.executable, os.path.realpath(__file__), "edit", self.client])
-            if editor(self.addr)[1]:
+            if editor(self.cfg, self.addr)[1]:
                 tmux("run-shell", "-b", cmd)
             else:
                 tmux("new-window", "-t", f"={self.session}:", "-n", CONFIG.name, cmd)
@@ -1589,7 +1685,7 @@ class Menu:
             tmux("new-window", "-t", f"={self.session}:", "-c", "#{pane_current_path}")
         elif spot == "user|close":
             tmux("run-shell", "-b", shlex.join([os.path.realpath(__file__), "close", self.client, self.session,
-                                                self.active()]))
+                                                self.behind.window]))
         elif spot.startswith("window|"):
             tmux("select-window", "-t", f"={self.session}:{spot[7:]}")
         return True
@@ -1618,7 +1714,7 @@ class Menu:
             pos = self.row_at[my]
             item = self.items[pos]
             self.cur = pos
-            removable = item is not None and item[0] not in ("anim", "iterm", "add")
+            removable = item is not None and item[0] not in ("anim", "iterm", "add", "editor")
             if removable and mx >= self.lw - 12:  # the "X", or the question it turned into
                 if not (armed and armed[0] == item and time.monotonic() - armed[1] < 4):
                     self.armed = (item, time.monotonic())  # first tap: ask, in place
@@ -1685,6 +1781,8 @@ def check():
     if cfg.get("intercom", "key").strip() != menu_key(cfg):
         print("key: it has to be one like C-Space, M-w or F5, not", cfg.get("intercom", "key"))
     assert all(len(t) == 6 and all(0 <= c < 256 for c in t) for t in THEMES.values()), "six xterm-256 colours a theme"
+    if is_app(words(cfg.get("intercom", "terminal_editor"))):
+        print("terminal_editor: it has to work in a terminal; for a desktop app, tmux's `editor` option")
     ours = THEME_DIRS[1:]  # a theme of the user's with the same name must not count here
     for f in ours[0].glob("*.ini"):
         assert not load_theme(f.stem, ours)[2], load_theme(f.stem, ours)[2]
@@ -1719,7 +1817,8 @@ def check():
     assert [key_code(k) for k in ("C-Space", "C-b", "w", "Up", "")] == [0, 2, ord("w"), None, None]
     assert key_code("M-w") == META | ord("w")
     assert [fit(c, 8) for c in (-1, 3, 16, 235, 255, 196)] == [-1, 3, 0, 0, 7, 1] and fit(235, 256) == 235
-    for key, works in (("C-Space", True), ("F5", True), ("w", False), ("", False)):
+    for key, works in (("C-Space", True), ("M-w", True), ("F5", True), ("C-@", False), ("M-Left", False), ("w", False),
+                       ("", False)):
         parsed.read_dict({"intercom": {"key": key}})
         assert bool(menu_key(parsed)) == works, key
     session = tmux("display", "-p", "#{session_name}").strip() if shutil.which("tmux") else ""
