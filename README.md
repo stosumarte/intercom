@@ -14,11 +14,12 @@ tablet and the phone.
 - **On a narrow screen**, when the tabs don't fit, the bar shows the current window: a tap on it opens the menu.
 - **Window menu** over the terminal: open, close, add windows, with the folder and program of each.
   It opens with `☰` or `ctrl-space`, and closes with the same: `☰` turns into `×`. A tap outside closes it too.
-  Under 80 columns it takes all the page, above the bar.
-- **Touch and keyboard**: devices you mark as touch get rows three lines high, swipe to scroll and big buttons;
+  In touch mode, or under 80 columns, it takes all the page, above the bar.
+- **Touch and keyboard**: phones and tablets get rows three lines high, swipe to scroll and big buttons;
   the others get one-line rows. The keys work everywhere.
 - **Claude Code**: windows running it start with `✻`.
-- **Themes** change the colours and the layout of the bar; a theme is a small file you can copy and edit.
+- **Themes** change the colours and the layout of the bar. Each one is a small file: put yours in a folder and the menu
+  lists it.
 - One Python file, standard library only, and a tmux config.
 
 Needs tmux 3.4 or later and Python 3 (on macOS: `xcode-select --install`). Built and used on macOS;
@@ -48,9 +49,9 @@ Any SSH or mosh app works. To land in the shared session, `main`, at login, put 
 [[ -n $SSH_CONNECTION && -z $TMUX && -t 0 ]] && exec intercom attach
 ```
 
-The windows fit the device used last. To turn on touch mode, open the menu from the device, press `c` (settings)
-and `ADD THIS DEVICE`: its name comes from Tailscale when you use it, and iPhones, iPads and Androids start in
-touch mode. Enter or a tap on a device changes its mode.
+The windows fit the device used last. iPhones, iPads and Androids that connect over Tailscale get touch mode by
+themselves. For any other device, or to change your mind, open the menu from the device, press `c` (settings) and open
+`DEVICES`: Enter or a tap on its row changes the mode, and the choice goes in the config.
 
 With a clone, write the path of the script instead of `intercom`.
 
@@ -80,7 +81,7 @@ language, choose another one, as `M-w` or `F5`. With a keyboard the menu starts 
 | `0`-`9` | go to that window |
 | `n` | new window |
 | `x` | close the window, or remove the device, after a question |
-| `c` | settings: animation and devices |
+| `c` | settings: theme, animation, iTerm native tabs and devices |
 | `e` | in the settings: the config in your editor; what you save takes effect when you close it |
 | `esc` `q` | back, exit |
 | `prefix` `c`, `n`, `p`, `&` | as in tmux: new window, next, previous, close |
@@ -91,7 +92,7 @@ language, choose another one, as `M-w` or `F5`. With a keyboard the menu starts 
 
 ```ini
 [intercom]
-# colours: claude, ember, ocean, forest, violet or mono; dusk, or the name of a file of yours (see Themes)
+# the name of a theme: the menu's settings list them, with yours (see Themes)
 theme = claude
 # xterm-256 colour of the active tab and the highlight; empty = the theme's
 accent =
@@ -109,8 +110,8 @@ terminal_editor =
 labels = no
 
 [devices]
-# name = address (the first field of SSH_CONNECTION), touch or keyboard
-# tablet = 100.64.0.1, touch
+# only for what Tailscale can't tell: name = address (the first field of SSH_CONNECTION), touch or keyboard
+# tablet = 192.168.1.20, touch
 ```
 
 The menu's settings open it with `e`. On the computer that is the desktop editor, if you set one as tmux's `editor`
@@ -122,7 +123,9 @@ If you change the config elsewhere, `tmux source-file ~/.tmux.conf`. `intercom -
 
 ## Themes
 
-`theme = dusk` gives tabs of two lines, the window, then its number and folder, over a checkerboard:
+`THEME` in the menu's settings lists them: the menu wears each one as you move, Enter or a tap keeps it. They are claude,
+ember, ocean, forest, violet, mono, and dusk, with tabs of two lines, the window, then its number and folder, over a
+checkerboard:
 
 ```
 
@@ -130,8 +133,8 @@ If you change the config elsewhere, `tmux source-file ~/.tmux.conf`. `intercom -
        ▄ 0 site ▀▄▀  1 bakery     ▄ 2 notes ▀▄▀▄▀▄▀▄▀▄
 ```
 
-To install a theme, put its file in `~/.config/intercom/themes/` and its name, without `.ini`, in the config.
-To make one, copy [themes/dusk.ini](themes/dusk.ini) there under another name and edit it:
+To install a theme, put its file in `~/.config/intercom/themes/`: the menu lists it with the others. To make one, copy
+[themes/dusk.ini](themes/dusk.ini) there and edit it. A file with the name of a theme of intercom takes its place.
 
 ```ini
 [colors]
@@ -152,9 +155,8 @@ can't run anything. `intercom --check` lists the lines it doesn't understand.
 
 ## With lobby
 
-[lobby](https://github.com/stosumarte/lobby) is a launcher for new terminal tabs. intercom doesn't need it, but
-when lobby is configured and intercom has no config file of its own, it uses lobby's: same theme, language,
-animation and devices, and what you change in one shows in the other. `labels` goes in an `[intercom]` section there.
+[lobby](https://github.com/stosumarte/lobby) is a launcher for new terminal tabs. The two are independent, each
+with its own config file.
 
 To open every new window on lobby, `set -g default-command "lobby --auto"` in `~/.tmux.conf`.
 
