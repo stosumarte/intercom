@@ -1,0 +1,115 @@
+# intercom
+
+A tab bar and a window menu for tmux, made for fingers: one session on the computer, the same one from the
+tablet and the phone.
+
+```
+  ▁▁▁
+  ━━━     0 │ shell     1 │ ✻ website bakery    X                                      ╺╋╸
+  ▔▔▔
+```
+
+- **Tab bar** three rows high. `☰` opens the window menu, a tap on a tab goes there, `╺╋╸` opens a window.
+  The red `X` asks `close?`; a second tap within 4 seconds closes the window.
+- **On a narrow screen**, when the tabs don't fit, the bar shows the current window: a tap on it opens the menu.
+- **Window menu** over the terminal: open, close, add windows, with the folder and program of each.
+  Full screen under 80 columns.
+- **Touch and keyboard**: devices you mark as touch get rows three lines high, swipe to scroll and big buttons;
+  the others get one-line rows. The keys work everywhere.
+- **Claude Code**: windows running it start with `✻`.
+- One Python file, standard library only, and one tmux config.
+
+Needs tmux 3.4 or later and Python 3 (on macOS: `xcode-select --install`). Built and used on macOS;
+Linux should work but is untested.
+
+## Install
+
+```sh
+brew install stosumarte/tap/intercom
+```
+
+then add to `~/.tmux.conf` the `source-file` line brew prints. Without Homebrew, clone this repository and add
+
+```tmux
+source-file ~/src/intercom/tmux.conf
+```
+
+with the real path of the clone: the script is looked for beside that file. Then `tmux source-file ~/.tmux.conf`.
+It sets the status bar, the mouse, the window names and `window-size latest`; everything else in your config stays yours.
+
+## From the phone and the tablet
+
+Any SSH or mosh app works. To land in the shared session at login, put this at the very top of the `~/.zshrc`
+(or `~/.bashrc`) of the computer:
+
+```sh
+[[ -n $SSH_CONNECTION && -z $TMUX && -t 0 ]] && exec tmux new -A -s main
+```
+
+The windows fit the device used last. To turn on touch mode, open the menu from the device, press `c` (settings)
+and `ADD THIS DEVICE`: its name comes from Tailscale when you use it, and iPhones, iPads and Androids start in
+touch mode. Enter or a tap on a device changes its mode.
+
+With iTerm2 on the Mac the windows can be native tabs: set the profile's command to `tmux -CC new -A -D -s main`.
+
+## Keys of the menu
+
+| key | does |
+| --- | --- |
+| `↑` `↓` `enter` | move, open |
+| `0`-`9` | go to that window |
+| `n` | new window |
+| `x` | close the window, or remove the device, after a question |
+| `c` | settings: animation and devices |
+| `esc` `q` | back, exit |
+
+## Config
+
+`~/.config/intercom/config.ini`, optional. These are the defaults:
+
+```ini
+[intercom]
+# colours: claude, ember, ocean, forest, violet or mono
+theme = claude
+# xterm-256 colour of the active tab and the highlight; empty = the theme's
+accent =
+# en, it, or auto (from $LANG)
+language = auto
+# the intercom in the menu: 3d (turning), static, braille, braille_static or off
+animation = 3d
+# with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
+labels = no
+
+[devices]
+# name = address (the first field of SSH_CONNECTION), touch or keyboard
+# tablet = 100.64.0.1, touch
+```
+
+After changing colours or language, `tmux source-file ~/.tmux.conf`. `intercom --check` prints what it reads.
+
+## With lobby
+
+[lobby](https://github.com/stosumarte/lobby) is a launcher for new terminal tabs. intercom doesn't need it, but
+when lobby is configured and intercom has no config file of its own, it uses lobby's: same theme, language,
+animation and devices, and what you change in one shows in the other. `labels` goes in an `[intercom]` section there.
+
+To open every new window on lobby, `set -g default-command "lobby --auto"` in `~/.tmux.conf`.
+
+## With Arturo
+
+With the Arturo plugin for Claude Code, a tab takes the title Arturo gives the session, and in iTerm2 it turns
+orange while the session waits for you. Without it, Claude Code's own title stays, after the `✻`.
+
+## Working on it
+
+- Never `switch-client` from a hook: iTerm reads it as a session change and closes its tabs.
+- Never one grouped session per device: iTerm sends `select-window` without a session, and a click on the Mac
+  moves the tablet.
+- Whatever `run-shell` starts must exit 0, or the error shows up on another device's screen.
+
+To release, bump `__version__` in `intercom` and push to main: CI runs `intercom --check`, publishes the release
+and updates the Homebrew formula.
+
+## License
+
+GNU GPL v3 ([LICENSE](LICENSE)).
