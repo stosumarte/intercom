@@ -23,7 +23,7 @@ import colorsys, configparser, curses, functools, json, math, os, re, shlex, shu
     textwrap, time, unicodedata
 from pathlib import Path
 
-__version__ = "0.2.0"  # bump it and push to main: CI checks the script and publishes the release
+__version__ = "0.3.0"  # bump it and push to main: CI checks the script and publishes the release
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "intercom" / "config.ini"
