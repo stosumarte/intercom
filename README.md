@@ -13,7 +13,8 @@ tablet and the phone.
   The red `X` asks `close?`; a second tap within 4 seconds closes the window.
 - **On a narrow screen**, when the tabs don't fit, the bar shows the current window: a tap on it opens the menu.
 - **Window menu** over the terminal: open, close, add windows, with the folder and program of each.
-  Full screen under 80 columns.
+  It opens with `☰` or `prefix` `w`, and closes with the same: `☰` turns into `×`. A tap outside closes it too.
+  Under 80 columns it takes all the page, above the bar.
 - **Touch and keyboard**: devices you mark as touch get rows three lines high, swipe to scroll and big buttons;
   the others get one-line rows. The keys work everywhere.
 - **Claude Code**: windows running it start with `✻`.
@@ -53,16 +54,22 @@ touch mode. Enter or a tap on a device changes its mode.
 
 With iTerm2 on the Mac the windows can be native tabs: set the profile's command to `tmux -CC new -A -D -s main`.
 
-## Keys of the menu
+## Keys
+
+`prefix` `w` (`ctrl-b` `w`, if you haven't changed the prefix) opens the menu; `key` in the config changes it. That is
+the key of tmux's own window list, still there with `prefix` `s`. With a keyboard the menu starts on the window you used
+before, so `prefix` `w` `enter` goes back and forth between two windows. In the menu:
 
 | key | does |
 | --- | --- |
-| `↑` `↓` `enter` | move, open |
+| `↑` `↓` or `k` `j`, `home` `end`, `enter` | move, open |
+| `/` | search by window, folder or program; `esc` goes back to the whole list |
 | `0`-`9` | go to that window |
 | `n` | new window |
 | `x` | close the window, or remove the device, after a question |
 | `c` | settings: animation and devices |
 | `esc` `q` | back, exit |
+| `prefix` `c`, `n`, `p`, `&` | as in tmux: new window, next, previous, close |
 
 ## Config
 
@@ -78,6 +85,8 @@ accent =
 language = auto
 # the intercom in the menu: 3d (turning), static, braille, braille_static or off
 animation = 3d
+# the key that opens the menu, after the prefix; empty = none
+key = w
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
 
