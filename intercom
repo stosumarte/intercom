@@ -7,16 +7,20 @@ tmux.conf calls it:
     intercom theme                         copy the colour theme into the tab bar (@ic_* options)
     intercom title PANE                    a pane title changed: put ✻ before it when Claude Code runs there
     intercom popup CLIENT SESSION          the window menu, floating over the terminal (full screen on a phone)
+    intercom edit [CLIENT]                 the config in tmux's editor, or in a terminal one for a client over SSH
     intercom close CLIENT SESSION INDEX    a tap on a tab's X: the first asks "close?", a second
                                            within 4 seconds closes the window
 and the popup runs `intercom menu CLIENT SESSION`.
 
-By hand: intercom --version, intercom --check (self-checks, then what it sees; changes nothing).
+By hand, or from a login and from iTerm's profile:
+    intercom attach                        open the shared windows on this device
+    intercom --version, intercom --check   (self-checks, then what it sees; changes nothing)
 Config: ~/.config/intercom/config.ini, or lobby's when only that one exists; README has the keys.
 Python 3 standard library only (tested on 3.9). Every tmux path exits 0: run-shell would print
 an error on the screen of another device.
 """
-import colorsys, configparser, curses, json, math, os, re, shlex, shutil, subprocess, sys, textwrap, time
+import colorsys, configparser, curses, json, math, os, re, shlex, shutil, subprocess, sys, tempfile, textwrap, \
+    time, unicodedata
 from pathlib import Path
 
 __version__ = "0.2.0"  # bump it and push to main: CI checks the script and publishes the release
@@ -44,7 +48,19 @@ IT = {  # English text -> Italian; {names} must match
     "close": "chiudi", "remove": "togli", "cancel": "annulla", "close?": "chiudi?", "remove?": "togli?",
     "window {i} closed": "finestra {i} chiusa", "{name} removed": "{name} tolto", "saved": "salvato",
     "move": "muovi", "open": "apri", "new": "nuova", "change": "cambia", "choose": "scegli",
-    "exit": "esci", "back": "indietro", "settings": "impostazioni",
+    "exit": "esci", "back": "indietro", "settings": "impostazioni", "search": "cerca",
+    "edit config": "modifica config", "skip": "salta", "terminal editor": "editor da terminale",
+    "Which editor in the terminal?": "Quale editor nel terminale?",
+    "For the config, from a phone or without a desktop editor.":
+        "Per il config, dal telefono o senza un editor desktop.",
+    "nothing found": "niente con questo nome",
+    "ITERM NATIVE TABS?": "TAB NATIVI DI ITERM?", "yes, all in sync": "sì, tutti insieme",
+    "no, each its own": "no, ognuno il suo", "use iTerm native tabs?": "usare i tab nativi di iTerm?",
+    "from the next connection": "dal prossimo collegamento",
+    "yes: every device shows the same window, and moves with the others. no: the Mac has this bar "
+    "too, and each device stays on its own window.":
+        "sì: tutti i dispositivi mostrano la stessa finestra e si muovono insieme. no: anche il Mac ha questa barra, "
+        "e ogni dispositivo resta sulla sua finestra.",
     "touch": "touch", "keyboard": "tastiera",
     "ADD THIS DEVICE": "AGGIUNGI QUESTO DISPOSITIVO",
     "every other device: keyboard": "tutti gli altri dispositivi: tastiera",
@@ -80,10 +96,36 @@ def set_language(cfg):
 
 # ── config and devices ────────────────────────────────────────────────────────────────
 
+TEMPLATE = """[intercom]
+# colours: claude, ember, ocean, forest, violet or mono; dusk, or the name of a file of yours (see Themes)
+theme = claude
+# xterm-256 colour of the active tab and the highlight; empty = the theme's
+accent =
+# en, it, or auto (from $LANG)
+language = auto
+# the intercom in the menu: 3d (turning), static, braille, braille_static or off
+animation = 3d
+# the key that opens and closes the menu, by itself: C-Space, M-w, F5...; empty = none
+key = C-Space
+# on the Mac: yes = iTerm native tabs, all the devices in sync; no = the tab bar, each device on its own window
+iterm_tabs = yes
+# the editor for this file in a terminal: from a phone or a tablet, or without a desktop one. Empty = the menu asks
+terminal_editor =
+# with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
+labels = no
+
+[devices]
+# name = address (the first field of SSH_CONNECTION), touch or keyboard
+# tablet = 100.64.0.1, touch
+"""  # the config `edit` starts from when there is none: the defaults, as in the README
+DEFAULTS = {"theme": "claude", "accent": "", "language": "auto", "animation": "3d"}  # lobby's config has them too
+OWN_DEFAULTS = {"labels": "no", "key": "C-Space", "iterm_tabs": "yes", "terminal_editor": ""}
+
+
 def load_config():
     cfg = configparser.ConfigParser(interpolation=None)
-    cfg.read_dict({LOOK: {"theme": "claude", "accent": "", "language": "auto", "animation": "3d"}, "devices": {}})
-    cfg.read_dict({"intercom": {"labels": "no"}})
+    cfg.read_dict({LOOK: DEFAULTS, "devices": {}})
+    cfg.read_dict({"intercom": OWN_DEFAULTS})
     cfg.read(CONFIG)
     return cfg
 
@@ -288,7 +330,8 @@ THEMES = {
 THEME_DIRS = CONFIG_HOME / "intercom" / "themes", Path(__file__).resolve().parent / "themes"
 BAR = {"layout": ("blocks", "folders"), "texture": ("yes", "no")}  # the first is the default
 # colours only the folders layout uses -> the one they take when the theme doesn't say
-EXTRA = {"tab": 237, "tab_texture": "tab", "back": 235, "back_texture": "back", "button": "green", "close": "accent"}
+EXTRA = {"tab": 237, "tab_texture": "tab", "back": 235, "back_texture": "back", "button": "green", "close": "accent",
+         "number": "accent"}
 
 
 def theme_file(name, dirs=THEME_DIRS):
@@ -344,7 +387,7 @@ ANIMATIONS = {"3d": "3D, turning", "static": "still", "braille": "braille, turni
               "braille_static": "braille, still", "off": "none"}
 
 
-def init_colors(p):
+def init_colors(p, folders=False):
     curses.start_color()
     curses.use_default_colors()
     rich = curses.COLORS >= 256
@@ -360,10 +403,10 @@ def init_colors(p):
     }
     # the selection: a dark shade of the accent with the colours of the text, so it isn't taken
     # for a button (solid accent); with 8 colours there is no shade, and it stays on the accent
-    sel_bg = pick(ramp(bar)[2], bar)
+    sel_bg = pick(p["tab"] if folders else ramp(bar)[2], bar)
     for role, (fg, fg_sel) in roles.items():
         curses.init_pair(role, fg, -1)
-        on_bar = 255 if fg == -1 else p["dim"] if role == LINE else fg  # the tree lines can share the shade
+        on_bar = 255 if fg == -1 or folders and role in (ACCENT, RED, DIM) else p["dim"] if role == LINE else fg  # the tree lines can share the shade
         curses.init_pair(role + SELECTED, pick(on_bar, fg_sel), sel_bg)
     curses.init_pair(TITLE, pick(16, curses.COLOR_BLACK), bar)
     # touch buttons: grey blocks; a shortcut is a chip one tone lighter than what it sits on, as <kbd> on the web
@@ -373,6 +416,11 @@ def init_colors(p):
     # the exit button: red, alone at the right edge, as close buttons are in most interfaces; its chip pink
     curses.init_pair(EXIT, pick(16, curses.COLOR_BLACK), pick(p["red"], curses.COLOR_RED))
     curses.init_pair(EXIT + SELECTED, pick(88, curses.COLOR_RED), pick(217, curses.COLOR_WHITE))
+    if folders and rich:  # the colours of the bar's buttons
+        curses.init_pair(BUTTON, 16, p["button"])
+        curses.init_pair(KEY, 255, 16)
+        curses.init_pair(EXIT, 255, p["close"])
+        curses.init_pair(EXIT + SELECTED, 255, p["tab"])
 
 
 def rgb(c):
@@ -388,6 +436,13 @@ def rgb(c):
     c -= 16
     levels = (0, 95, 135, 175, 215, 255)
     return levels[c // 36], levels[c // 6 % 6], levels[c % 6]
+
+
+def fit(c, colors):
+    """The colour itself, or on a terminal with fewer the closest of the basic eight."""
+    if c < colors:
+        return c
+    return sum(bit for bit, v in zip((1, 2, 4), rgb(c)) if v > 110)
 
 
 NEAREST = {}
@@ -526,10 +581,11 @@ class Canvas:
     def __init__(self):
         self.pairs, self.kept = {}, {}
 
-    def pair(self, fg, bg):
+    def pair(self, fg, bg, last=256):
+        fg, bg = fit(fg, curses.COLORS), fit(bg, curses.COLORS)
         if (fg, bg) not in self.pairs:
             n = self.FIRST + len(self.pairs)
-            if n >= min(256, curses.COLOR_PAIRS):  # attributes hold 8 bits of pair number
+            if n >= min(last, curses.COLOR_PAIRS):  # attributes hold 8 bits of pair number
                 return None
             curses.init_pair(n, fg, bg)
             self.pairs[fg, bg] = n
@@ -568,9 +624,50 @@ def windows(session):
     return [(int(i), a == "1", *rest) for i, a, *rest in found]
 
 
+def last_window(session):
+    """The index of the window used before this one, or None."""
+    out = tmux("list-windows", "-t", f"={session}", "-f", "#{window_last_flag}", "-F", "#{window_index}").split()
+    return int(out[0]) if out else None
+
+
+def menu_key(cfg):
+    """The key of the menu, or "" for none. It works without tmux's prefix, so it can't be one you type text with,
+    and the menu has to recognize it too, to close."""
+    key = cfg.get("intercom", "key").strip()
+    return key if re.match(r"([CM]-|F\d)", key) and key_code(key) is not None else ""
+
+
+def bind_key(key):
+    """The key that opens the menu. The one set before, if another, goes."""
+    old = tmux("show", "-gqv", "@ic_key").strip()
+    if old and old != key:
+        tmux("unbind", "-n", old)
+    if key:
+        tmux("bind", "-n", "-N", "Open the intercom menu", key, "run-shell", "-b",
+             "#{q:@intercom} popup #{q:client_name} #{q:session_name}")
+    tmux("set", "-g", "@ic_key", key)
+
+
+META = 1 << 20  # M-w arrives as esc and then w: Menu.read_key makes one code of the two
+
+
+def key_code(key):
+    """What Menu.read_key gives for a tmux key: C-Space, C-x, M-x, F5 or a single character; None for the others."""
+    if key == "C-Space":
+        return 0
+    if re.fullmatch(r"C-[a-z]", key):
+        return ord(key[2]) & 31
+    if re.fullmatch(r"F\d+", key):
+        return curses.KEY_F0 + int(key[1:])
+    if re.fullmatch(r"M-[!-~]", key):
+        return META | ord(key[2])
+    return ord(key) if len(key) == 1 else None
+
+
 def theme():
     """The tab bar in tmux.conf and folders.conf reads its colours and layout from these options."""
     cfg = load_config()
+    bind_key(menu_key(cfg))
     _, bar, _ = load_theme(cfg.get(LOOK, "theme"))
     for key, value in {**palette(cfg), "layout": bar["layout"]}.items():
         tmux("set", "-g", f"@ic_{key}", str(value))
@@ -593,32 +690,330 @@ def close_tab(client, session, index):
         tmux("refresh-client", "-S", "-t", client)
 
 
+APPS = {"code", "code-insiders", "codium", "cursor", "windsurf", "zed", "subl", "mate", "bbedit"}
+
+
+EDITORS = ["nano", "vim", "nvim", "micro", "hx", "emacs -nw"]  # those the menu offers, if installed
+
+
+def words(command):
+    try:
+        return shlex.split(command)
+    except ValueError:  # a quote left open
+        return command.split()
+
+
+def is_app(cmd):
+    return bool(cmd) and os.path.basename(cmd[0]) in APPS
+
+
+def tmux_editor():
+    """tmux's `editor`: $VISUAL or $EDITOR when tmux started, else vi."""
+    return words(tmux("show", "-sv", "editor").strip()) or ["vi"]
+
+
+def editor(cfg, addr=""):
+    """(command, is an app). A desktop app set as tmux's `editor` opens on the computer; a device that comes from
+    another address, or a computer without one, gets `terminal_editor`."""
+    desktop = tmux_editor()
+    if is_app(desktop) and not addr:
+        return desktop, True
+    for cmd in (words(cfg.get("intercom", "terminal_editor")), desktop):
+        if cmd and not is_app(cmd) and shutil.which(cmd[0]):
+            return cmd, False
+    return ["vi"], False
+
+
+def terminal_editors():
+    """The ones to choose from, and the position of the one in use: tmux's, if it isn't an app."""
+    found = [e for e in EDITORS if shutil.which(e.split()[0])] or ["vi"]
+    cmd = tmux_editor()
+    if is_app(cmd) or not shutil.which(cmd[0]):
+        return found, 0
+    name = os.path.basename(cmd[0])
+    at = next((k for k, e in enumerate(found) if e.split()[0] == {"vi": "vim"}.get(name, name)), None)
+    return (found, at) if at is not None else ([shlex.join(cmd), *found], 0)
+
+
+def create_config():
+    if not CONFIG.exists():
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG.write_text(TEMPLATE)
+
+
+def edit(client=""):
+    """The config in the editor; once it is closed, what was saved takes effect."""
+    cmd, app = editor(load_config(), client_address(client) if client else "")
+    create_config()
+    before = CONFIG.read_text()
+    subprocess.run([*cmd, str(CONFIG)], stdout=subprocess.DEVNULL if app else None)  # run-shell would show it
+    if CONFIG.read_text() != before:
+        for path in tmux("display", "-p", "#{config_files}").strip().split(","):
+            tmux("source-file", path)
+
+
+# ── one session, many devices ─────────────────────────────────────────────────────────
+
+MAIN = "main"  # the shared session
+GROUP = "#{?session_group,#{session_group},#{session_name}}"  # of a session: the shared one's name, for a view of it
+
+
+def iterm_tabs(cfg):
+    return cfg.get("intercom", "iterm_tabs").strip().lower() != "no"
+
+
+def close_views():
+    """The devices that still have a session of their own, from before the option became yes, move to the shared one."""
+    for line in tmux("list-sessions", "-F", f"#{{session_id}} #{{session_name}} {GROUP}").splitlines():
+        view, name, of = line.split(" ", 2)
+        if of == MAIN != name:
+            for client in tmux("list-clients", "-t", view, "-F", "#{client_name}").splitlines():
+                tmux("switch-client", "-c", client, "-t", f"={MAIN}")
+            tmux("kill-session", "-t", view)  # its windows are those of the shared one: they stay
+
+
+def attach():
+    """Opens the shared windows on this device, for the login of a phone and for iTerm's profile.
+    With iTerm native tabs everybody is in the same session, so all the devices show the same window. Without, each
+    one has a session of its own in the group of the shared one: the same windows, but its own current one."""
+    if os.environ.get("TMUX"):
+        sys.exit("intercom attach: already in tmux")
+    tm = shutil.which("tmux") or sys.exit("intercom attach: tmux not found")
+    go = lambda *args: os.execv(tm, ["tmux", *args])
+    if iterm_tabs(load_config()):
+        close_views()
+        if os.environ.get("TERM_PROGRAM") == "iTerm.app" and not os.environ.get("SSH_CONNECTION"):
+            go("-CC", "new-session", "-A", "-D", "-s", MAIN)
+        go("new-session", "-A", "-s", MAIN)
+    if subprocess.run([tm, "has-session", "-t", f"={MAIN}"], capture_output=True).returncode:
+        tmux("new-session", "-d", "-s", MAIN)
+    tmux("set", "-t", f"={MAIN}:", "destroy-unattached", "off")
+    # iTerm's native tabs, still open since before the change, get confused by the other sessions of a group
+    if f"1 {MAIN}" in tmux("list-clients", "-F", f"#{{client_control_mode}} {GROUP}").splitlines():
+        go("attach-session", "-t", f"={MAIN}")
+    go("new-session", "-t", MAIN, ";", "set", "destroy-unattached", "on")
+
+
+def group(session):
+    """The name of the shared session, for one that a device has of its own."""
+    out = tmux("display", "-p", "-t", f"={session}:", GROUP)
+    return out.strip() or session
+
+
+# ── behind the menu ───────────────────────────────────────────────────────────────────
+
+BOLD, FAINT, ITALIC, UNDERLINE, REVERSE = 1, 2, 4, 8, 16
+SGR = {1: BOLD, 2: FAINT, 3: ITALIC, 4: UNDERLINE, 7: REVERSE}
+NAMES = "black red green yellow blue magenta cyan white".split()
+ACS = str.maketrans("jklmnqtuvwx`a~", "┘┐┌└┼─├┤┴┬│◆▒·")  # the line drawing set, as tmux writes it
+PLAIN = (-1, -1, 0)  # colours and attributes of a run of text
+
+
+def sgr(style, codes):
+    """The style after an ESC [ codes m."""
+    fg, bg, attrs = style
+    codes = [int(c or 0) for c in re.sub(r":\d*", "", codes).split(";")]
+    while codes:
+        c = codes.pop(0)
+        if c in (38, 48) and codes:
+            if codes.pop(0) == 5:
+                value, codes = codes[0], codes[1:]
+            else:
+                value, codes = nearest(*codes[:3]), codes[3:]
+            fg, bg = (value, bg) if c == 38 else (fg, value)
+        elif c == 0:
+            fg, bg, attrs = PLAIN
+        elif c in SGR:
+            attrs |= SGR[c]
+        elif c in (22, 23, 24, 27):
+            attrs &= ~{22: BOLD | FAINT, 23: ITALIC, 24: UNDERLINE, 27: REVERSE}[c]
+        elif 30 <= c <= 39 or 90 <= c <= 97:
+            fg = -1 if c == 39 else c - 30 if c < 40 else c - 82
+        elif 40 <= c <= 49 or 100 <= c <= 107:
+            bg = -1 if c == 49 else c - 40 if c < 50 else c - 92
+    return fg, bg, attrs
+
+
+def captured(text):
+    """Lines of capture-pane -e as runs, (text, style). A style goes on in the next line."""
+    style, lines_on, out = PLAIN, False, []
+    for line in text.split("\n"):
+        out.append([])
+        for codes, shift, chars in re.findall(r"\x1b\[([\d;:]*)m|([\x0e\x0f])|([^\x1b\x0e\x0f]+)",
+                                              re.sub(r"\x1b\].*?(\x1b\\|\x07)", "", line)):
+            if shift:
+                lines_on = shift == "\x0e"
+            elif chars:
+                out[-1].append((chars.translate(ACS) if lines_on else chars, style))
+            else:
+                style = sgr(style, codes)
+    return out
+
+
+def tmux_colour(name, default):
+    m = re.fullmatch(r"colou?r(\d+)", name)
+    if m:
+        return int(m[1])
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", name):
+        return nearest(*bytes.fromhex(name[1:]))
+    return NAMES.index(name) if name in NAMES else -1 if name == "terminal" else default
+
+
+def tmux_style(style, words, base=PLAIN):
+    """The style after a tmux #[words]."""
+    fg, bg, attrs = style
+    for word in re.split(r"[ ,]+", words):
+        if word == "default":
+            fg, bg, attrs = base
+        elif word.startswith("fg="):
+            fg = tmux_colour(word[3:], base[0])
+        elif word.startswith("bg="):
+            bg = tmux_colour(word[3:], base[1])
+        elif word in ("bold", "nobold"):
+            attrs = attrs | BOLD if word == "bold" else attrs & ~BOLD
+    return fg, bg, attrs
+
+
+def cell_width(ch):
+    return 0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+
+
+def bar_line(text, width, base):
+    """A row of the tab bar, its formats already expanded by tmux: a list of cells [char, style, range].
+    The second cell of a wide character is empty."""
+    cells, style, side, spot = {"left": [], "right": []}, base, "left", ""
+    for words, chars in re.findall(r"#\[([^]]*)\]|((?:##|[^#]|#(?!\[))+)", text):
+        for ch in chars.replace("##", "#"):
+            n = cell_width(ch)
+            if n:
+                cells[side] += [[ch, style, spot]] + [["", style, spot]] * (n - 1)
+            elif cells[side]:
+                cells[side][-1] = [cells[side][-1][0] + ch, *cells[side][-1][1:]]
+        style = tmux_style(style, words, base)
+        for word in re.split(r"[ ,]+", words):
+            if word.startswith("align="):
+                side = "right" if word == "align=right" else "left"
+            elif word.startswith("range=") or word == "norange":
+                spot = word[6:] if word != "norange" else ""
+    row = (cells["left"] + [[" ", base, ""]] * width)[:width]
+    right = cells["right"][-width:]
+    return row[:width - len(right)] + right
+
+
+class Behind:
+    """What was on the screen, drawn around the menu: the page and the tab bar, its hamburger now an X. The menu
+    covers the whole screen, because tmux throws away the taps outside a popup, on its own bar too."""
+    def __init__(self, client, session):
+        self.client, self.session = client, session
+        self.load()
+
+    def ask(self, *formats):
+        out = tmux("display", "-p", "-c", self.client, "-t", f"={self.session}:", "\t".join(formats))
+        return out.rstrip("\n").split("\t")
+
+    def load(self):
+        # the window in the picture: another device may change the current one while the menu is open
+        w, h, self.window, status, position, style, line = self.ask(
+            "#{client_width}", "#{client_height}", "#{window_index}", "#{status}", "#{status-position}",
+            "#{status-style}", "#{pane-border-style}")
+        self.w, self.h = int(w), int(h)
+        self.bar_rows = {"off": 0, "on": 1}.get(status) if not status.isdigit() else int(status)
+        self.bar_y = 0 if position == "top" else self.h - self.bar_rows
+        self.page_y = self.bar_rows if position == "top" else 0
+        self.runs = []  # (y, x, text, style)
+        self.load_page(tmux_style(PLAIN, line))
+        base = tmux_style(PLAIN, style)
+        self.bar = [bar_line(self.ask(f"#{{E:status-format[{k}]}}")[0], self.w, base) for k in range(self.bar_rows)]
+        for k, row in enumerate(self.bar):
+            self.draw_x(k, row)
+            x = 0
+            while x < self.w:
+                end = x + 1
+                while end < self.w and row[end][1] == row[x][1]:
+                    end += 1
+                self.runs.append((self.bar_y + k, x, "".join(c[0] for c in row[x:end]), row[x][1]))
+                x = end
+
+    def load_page(self, line):
+        panes = tmux("list-panes", "-t", f"={self.session}:", "-F", "#{pane_id} #{pane_left} #{pane_top} #{pane_width} "
+                     "#{pane_height} #{window_zoomed_flag}#{pane_active}")
+        for pane, left, top, width, height, flags in (p.split() for p in panes.splitlines()):
+            if flags == "10":  # hidden behind a zoomed one
+                continue
+            left, top, width, height = int(left), int(top) + self.page_y, int(width), int(height)
+            for k, runs in enumerate(captured(tmux("capture-pane", "-p", "-e", "-N", "-t", pane))[:height]):
+                x = left
+                for text, style in runs:
+                    self.runs.append((top + k, x, text, style))
+                    x += sum(map(cell_width, text))
+            if left:
+                self.runs += [(top + k, left - 1, "│", line) for k in range(height)]
+            if top > self.page_y:
+                self.runs.append((top - 1, left, "─" * width, line))
+
+    def draw_x(self, k, row):
+        at = [x for x, cell in enumerate(row) if cell[2] == "left"]
+        at = [x for x in at if row[x][1][1] == row[at[0]][1][1]]  # the button, not the name that shares its range
+        if at:
+            sign = "×" if k == self.bar_rows // 2 else ""
+            for x, ch in zip(at, sign.center(len(at))):
+                row[x] = [ch, (*row[x][1][:2], BOLD), row[x][2]]
+
+    def spot(self, y, x):
+        """The range of the bar at this point ("left", "right", "window|3"...), or ""."""
+        k = y - self.bar_y
+        return self.bar[k][x][2] if 0 <= k < self.bar_rows and 0 <= x < self.w else ""
+
+    def ansi(self):
+        """The picture for the terminal, shown while the menu starts."""
+        out = ["\x1b[?25l\x1b[?7l"]
+        for y, x, text, (fg, bg, attrs) in self.runs:
+            codes = [0] + [c for c, bit in SGR.items() if attrs & bit]
+            codes += [f"38;5;{fg}"] * (fg >= 0) + [f"48;5;{bg}"] * (bg >= 0)
+            out.append(f"\x1b[{y + 1};{x + 1}H\x1b[{';'.join(map(str, codes))}m{text}")
+        return "".join(out)
+
+    def paint(self, scr, canvas):
+        looks = {BOLD: curses.A_BOLD, FAINT: curses.A_DIM, ITALIC: getattr(curses, "A_ITALIC", 0),
+                 UNDERLINE: curses.A_UNDERLINE, REVERSE: curses.A_REVERSE}
+        scr.erase()
+        for y, x, text, (fg, bg, attrs) in reversed(self.runs):  # the bar first: its colours must not run out
+            pair = canvas.pair(fg, bg, last=192)  # the rest is for the intercom
+            try:
+                scr.addstr(y, x, text, (pair or 0) | sum(look for bit, look in looks.items() if attrs & bit))
+            except curses.error:  # the bottom-right cell, or a screen that has just shrunk
+                pass
+
+
 def popup(client, session):
-    """The menu floating over the terminal, sized to its rows; full screen under 80 columns (a phone)."""
-    cw, ch = (int(v) for v in tmux("display", "-p", "-c", client, "#{client_width} #{client_height}").split())
-    cfg = load_config()
-    if cw < 80:
-        size, frame = ("100%", "100%"), ["-B"]
-    else:
-        # title and rule, rows, rule and footer (touch: no blank above the rows, buttons and a free line below)
-        n = len(windows(session)) + 1
-        rows = max(18, 8 + 3 * n if mode_of(cfg, client_address(client)) == "touch" else 8 + n)
-        size = (min(cw - 4, 96 if cw >= 110 else 76) + 2, min(ch - 2, rows + 2))  # + 2: the border
-        frame = ["-b", "rounded", "-S", f"fg=colour{palette(cfg)['accent']}"]
+    """The menu over the terminal. Its first picture is ready before it opens, so that the page doesn't blink."""
+    behind = Behind(client, session)
+    with tempfile.NamedTemporaryFile("w", prefix="intercom-", delete=False) as f:
+        f.write(behind.ansi())
     cmd = shlex.join([sys.executable, os.path.realpath(__file__), "menu", client, session])
-    tmux("display-popup", "-c", client, "-E", *frame, "-w", str(size[0]), "-h", str(size[1]), cmd)
+    first = shlex.quote(f.name)
+    tmux("display-popup", "-c", client, "-E", "-B", "-s", "bg=terminal,fg=terminal", "-x", "0", "-y", "0",
+         "-w", str(behind.w), "-h", str(behind.h), f"/bin/cat {first}; exec {cmd}")
+    os.unlink(f.name)  # the popup has closed, or never opened
 
 
 # ── menu ──────────────────────────────────────────────────────────────────────────────
 
 class Menu:
-    def __init__(self, scr, client, session):
-        self.scr, self.client, self.session = scr, client, session
+    def __init__(self, screen, client, session):
+        self.screen, self.client, self.session = screen, client, session
+        self.name = group(session)
         self.cfg = load_config()
         self.addr = client_address(client)
-        self.page = "windows"  # or "settings"
-        self.load()
-        self.cur = next((k + 1 for k, win in enumerate(self.wins) if win[1]), 0)
+        self.query = None  # bytes typed after "/"
+        self.start()
+        if not self.cfg.get("intercom", "terminal_editor").strip():  # the first time: which editor?
+            self.page = "editor"
+            self.load()
+            self.cur = terminal_editors()[1]
+        prefix = tmux("show", "-Av", "-t", f"={session}:", "prefix").strip()  # of the session, or else the global
+        self.prefix, self.after_prefix = key_code(prefix), False
+        self.key = key_code(menu_key(self.cfg))
         self.scroll = 0
         self.dialog = None  # {"text", "yes", "do", "pick", "rects", "box"}
         self.message = ""
@@ -627,26 +1022,72 @@ class Menu:
         self.press = None  # a finger or button down: [start row, row of the last scroll, moved]
         self.armed = None  # (row item, time) after a first tap on its X: the second one closes
         self.canvas, self.model = Canvas(), intercom_model()
-        p = palette(self.cfg)
+        self.look = p = palette(self.cfg)
+        self.folders = load_theme(self.cfg.get(LOOK, "theme"))[1]["layout"] == "folders"
+        self.behind = Behind(client, session)
+        self.place()
         self.ramps = {"body": ramp(245), "dark": ramp(238), "off": ramp(253), "lit": ramp(p["accent"])}
         self.animating = False
+
+    def start(self):
+        self.page = "windows"  # or "settings", or "editor", the question of the first time
+        self.load()
+        # with a keyboard the cursor starts on the window used before: the key, then enter, goes back and forth
+        last = None if self.touch else last_window(self.session)
+        self.cur = next((k + 1 for k, win in enumerate(self.wins) if win[0] == last),
+                        next((k + 1 for k, win in enumerate(self.wins) if win[1]), 0))
 
     @property
     def touch(self):
         return mode_of(self.cfg, self.addr) == "touch"
 
+    def place(self):
+        """The window of the menu: all the page on a phone, else a box sized to its rows, with the page around it."""
+        b, h, w = self.behind, *self.screen.getmaxyx()
+        page = h - b.bar_rows
+        self.box = False
+        if w < 80 or page < 12:  # with few rows, a phone in landscape, it takes those of the bar too
+            y, height, x, width = (b.page_y, page, 0, w) if page >= 12 else (0, h, 0, w)
+        else:
+            # title and rule, rows, rule and footer (touch: no blank above the rows, buttons and a free line below)
+            n = len(self.wins) + 1
+            rows = max(18, 8 + 3 * n if self.touch else 8 + n)
+            width, height = min(w - 4, 96 if w >= 110 else 76), min(page - 4, rows)
+            y, x = b.page_y + (page - height) // 2, (w - width) // 2
+            self.box = True
+        self.y0, self.x0 = y, x
+        b.paint(self.screen, self.canvas)
+        if self.box:
+            line = curses.color_pair(ACCENT)
+            edges = ["╭" + "─" * width + "╮"] + ["│" + " " * width + "│"] * height + ["╰" + "─" * width + "╯"]
+            for k, edge in enumerate(edges):
+                self.screen.addstr(y - 1 + k, x - 1, edge, line)
+        self.screen.noutrefresh()
+        self.scr = curses.newwin(height, width, y, x)
+        self.scr.keypad(True)
+
     def load(self):
         self.wins = windows(self.session)
-        if self.page == "windows":
+        if self.page == "windows" and self.query is not None:
+            words = self.query.decode("utf-8", "ignore").lower().split()
+            self.items = [win for win in self.wins if all(q in " ".join(map(str, win[2:])).lower() for q in words)]
+        elif self.page == "windows":
             self.items = [None] + self.wins  # None = + NEW WINDOW
+        elif self.page == "editor":
+            self.items = [("editor", cmd) for cmd in terminal_editors()[0]]
         else:
             table = devices(self.cfg)
-            self.items = [("anim",)] + [("device", name) for name in table]
+            self.items = [("anim",)] + [("iterm",)] * (sys.platform == "darwin") + [("device", name) for name in table]
             if self.addr and not any(a == self.addr for a, _ in table.values()):
                 self.items.append(("add", self.addr))
 
     def color(self, role, selected=False, bold=False):
         return curses.color_pair(role + SELECTED if selected else role) | (curses.A_BOLD if bold else 0)
+
+    def mix(self, fg, bg, bold=False):
+        """Two colours of the theme, by name or number."""
+        fg, bg = (self.look[c] if isinstance(c, str) else c for c in (fg, bg))
+        return (self.canvas.pair(fg, bg) or 0) | (curses.A_BOLD if bold else 0)
 
     def put(self, y, x, text, attr=0, width=None):
         h, w = self.scr.getmaxyx()
@@ -675,7 +1116,20 @@ class Menu:
         panel = w >= 80 and bottom - top >= 6  # a phone gets the list alone
         self.lw = lw = w - min(30, w // 3) - 1 if panel else w  # list width
         self.draw_title(w)
-        self.put(1 if compact else 2, 3, "─" * (lw - 6), self.color(LINE))
+        tabs = self.folders and tall == 3  # rows as the tabs of the bar, over the same checkerboard
+        if tabs:
+            for y in range(top - 1, bottom):
+                self.put(y, 0, ("▀▄" * lw)[:lw], self.mix("back_texture", "back"))
+        else:
+            self.put(1 if compact else 2, 3, "─" * (lw - 6), self.color(LINE))
+        if self.page == "editor":
+            self.put(1, 3, T("Which editor in the terminal?") + " ", curses.A_BOLD, width=lw - 4)
+        if self.query is not None:
+            x = self.put(1, 3, "/ ", self.color(ACCENT, bold=True))
+            x = self.put(1, x, self.query.decode("utf-8", "ignore"), curses.A_BOLD, width=lw - 8)
+            self.put(1, x, " ", curses.A_REVERSE)
+            if not self.items:
+                self.put(top, 3, T("nothing found"), self.color(DIM))
 
         view = max(1, (bottom - top) // tall)
         if self.cur < self.scroll:
@@ -691,15 +1145,17 @@ class Menu:
             sel = self.scroll + k == self.cur
             if self.page == "windows":
                 self.draw_window(y, tall, lw, item, sel)
+            elif self.page == "editor":
+                self.draw_editor(y, tall, lw, item, sel)
             else:
                 self.draw_device(y, tall, lw, item, sel)
         if self.page == "settings" and top + len(self.items) * tall < bottom:
             self.put(top + len(self.items) * tall + (1 if tall > 1 else 0), 3,
                      T("every other device: keyboard"), self.color(DIM))
         if self.scroll > 0:
-            self.put(top, lw - 3, "▲", self.color(DIM))
+            self.put(top - 1 if tabs else top, lw - 3, "▲", self.mix(255, "back") if tabs else self.color(DIM))
         if self.scroll + view < len(self.items):
-            self.put(bottom - 1, lw - 3, "▼", self.color(DIM))
+            self.put(bottom - 1, lw - 3, "▼", self.mix(255, "back") if tabs else self.color(DIM))
 
         # the intercom: small, bottom left of the right panel; none without one (a phone needs the room)
         style = self.cfg.get(LOOK, "animation")
@@ -749,6 +1205,13 @@ class Menu:
         elif item[0] == "anim":
             title, sub, text = T("animation"), "", T("The intercom below: 3D in colour, still, braille dots or none. "
                                                      "The same on every device.")
+        elif item[0] == "editor":
+            title, sub, text = T("terminal editor"), item[1], T(
+                "For the config, from a phone or without a desktop editor.")
+        elif item[0] == "iterm":
+            title, sub, text = T("use iTerm native tabs?"), "", T(
+                "yes: every device shows the same window, and moves with the others. no: the Mac has this bar "
+                "too, and each device stays on its own window.")
         elif item[0] == "add":
             title, sub, text = T("this device"), item[1], T("Adds it with its Tailscale name; touch for an "
                                                              "iPhone, an iPad or an Android.")
@@ -780,8 +1243,9 @@ class Menu:
         day, month = DAYS[LANG][now.tm_wday], MONTHS[LANG][now.tm_mon - 1]
         date = f"{day} {now.tm_mday} {month}" if LANG == "it" else f"{day} {month} {now.tm_mday}"
         n = len(self.wins)
-        what = T("{n} window" if n == 1 else "{n} windows", n=n) if self.page == "windows" else T("settings")
-        info, clock = f"{self.session} · {what}", f"{date} · {hhmm}  "
+        what = T("{n} window" if n == 1 else "{n} windows", n=n) if self.page == "windows" else T(
+            "settings" if self.page == "settings" else "terminal editor")
+        info, clock = f"{self.name} · {what}", f"{date} · {hhmm}  "
         room = w - len("  ◆ intercom   ")
         if room < len(info) + len(clock) + 2:
             clock = f"{hhmm}  " if room >= len(info) + 9 else ""
@@ -791,12 +1255,34 @@ class Menu:
         if clock:
             self.put(0, w - len(clock), clock, self.color(TITLE))
 
+    def draw_tab(self, y, lw, item, sel, title, detail, bg="tab", x=False, number=""):
+        """A row of the folders layout, for fingers: two lines as a tab of the bar, then the checkerboard."""
+        end = lw
+        if x:
+            armed = self.armed and self.armed[0] == item and time.monotonic() - self.armed[1] < 4
+            sign = f" {T('close?' if self.page == 'windows' else 'remove?')} " if armed else "  ×  "
+            end = lw - len(sign)
+            for k, text in enumerate((sign, " " * len(sign))):
+                self.put(y + k, end, text, self.mix(255, "close", True))
+        weave = min(12, max(0, end - 24)) if bg == "tab" else 0
+        fg, dim = (16, 16) if bg == "button" else (255, "dim" if bg == -1 else 189)
+        for k, (text, attr) in enumerate(((title, self.mix(fg, bg, True)), (detail, self.mix(dim, bg)))):
+            self.put(y + k, 0, " " * end, attr)
+            self.put(y + k, end - weave, "▀▄" * (weave // 2), self.mix("tab_texture", "tab"))
+            self.put(y + k, 0, "▌" if sel else " ", self.mix(16 if bg == "button" else "button", bg, True))
+            at = self.put(y + k, 2, number, self.mix("number", bg, True)) + 1 if k and number else 2
+            self.put(y + k, at, text, attr, width=end - weave - 1 - at)
+        if bg == -1 and x and self.page == "windows":  # the window in use
+            self.put(y, end - 2, "●", self.color(GREEN))
+
     def row_bar(self, y, tall, lw, sel):
         mid = y + tall // 2
         if sel:
             for dy in range(tall):  # the shaded bar and its accent edge on the left
                 self.put(y + dy, 1, " " * (lw - 2), self.color(TEXT, True))
                 self.put(y + dy, 1, "▌", self.color(ACCENT, True))
+                if self.folders:
+                    self.put(y + dy, lw - 18, "▀▄" * 6, self.mix("tab_texture", "tab"))
         return mid
 
     def draw_x(self, y, tall, lw, sel, item):
@@ -811,6 +1297,14 @@ class Menu:
         self.put(y + tall // 2, lw - 5, "X" if tall == 3 else "×", self.color(RED, sel, True))
 
     def draw_window(self, y, tall, lw, item, sel):
+        if self.folders and tall == 3:
+            if item is None:
+                self.draw_tab(y, lw, item, sel, "+ " + T("NEW WINDOW"), "", bg="button")
+            else:
+                i, active, path, cmd, _, name = item
+                self.draw_tab(y, lw, item, sel, name, f"{os.path.basename(path) or '/'} · {cmd}",
+                              bg=-1 if active else "tab", x=True, number=str(i))
+            return
         c = lambda role, bold=False: self.color(role, sel, bold)
         mid = self.row_bar(y, tall, lw, sel)
         if item is None:
@@ -823,16 +1317,44 @@ class Menu:
             self.put(mid, x + 2, "●", c(GREEN))
         self.draw_x(y, tall, lw, sel, item)
 
+    def iterm_value(self):
+        return T("yes, all in sync" if iterm_tabs(self.cfg) else "no, each its own")
+
+    def draw_editor(self, y, tall, lw, item, sel):
+        path = shutil.which(item[1].split()[0]) or ""
+        if self.folders and tall == 3:
+            self.draw_tab(y, lw, item, sel, item[1], path)
+            return
+        mid = self.row_bar(y, tall, lw, sel)
+        self.put(mid, 3, item[1], self.color(ACCENT, sel, True))
+        self.put(mid, 15, path, self.color(DIM, sel), width=lw - 17)
+
     def draw_device(self, y, tall, lw, item, sel):
+        table = devices(self.cfg)
+        if self.folders and tall == 3:
+            if item[0] == "add":
+                self.draw_tab(y, lw, item, sel, "+ " + T("ADD THIS DEVICE"), item[1], bg="button")
+            elif item[0] == "anim":
+                value = T(ANIMATIONS.get(self.cfg.get(LOOK, "animation"), "none"))
+                self.draw_tab(y, lw, item, sel, T("ANIMATION"), f"‹ {value} ›")
+            elif item[0] == "iterm":
+                self.draw_tab(y, lw, item, sel, T("ITERM NATIVE TABS?"), f"‹ {self.iterm_value()} ›")
+            else:
+                addr, mode = table[item[1]]
+                self.draw_tab(y, lw, item, sel, item[1] + (" ●" if addr == self.addr else ""), f"‹ {T(mode)} ›", x=True)
+            return
         c = lambda role, bold=False: self.color(role, sel, bold)
         mid = self.row_bar(y, tall, lw, sel)
-        table = devices(self.cfg)
         # the name in the accent colour, the value in a column after the longest name
-        col = 3 + min(20, max([len(T("ANIMATION"))] + [len(n) for n in table])) + 2
+        col = 3 + min(20, max(len(n) for n in [T("ANIMATION"), T("ITERM NATIVE TABS?"), *table])) + 2
         if item[0] == "anim":
             self.put(mid, 3, T("ANIMATION"), c(ACCENT, True))
             value = T(ANIMATIONS.get(self.cfg.get(LOOK, "animation"), "none"))
             self.put(mid, col, f"‹ {value} ›", c(TEXT, True), width=lw - col - 2)
+            return
+        if item[0] == "iterm":
+            self.put(mid, 3, T("ITERM NATIVE TABS?"), c(ACCENT, True))
+            self.put(mid, col, f"‹ {self.iterm_value()} ›", c(TEXT, True), width=lw - col - 2)
             return
         if item[0] == "add":
             x = self.put(mid, 3, "+  " + T("ADD THIS DEVICE"), c(ACCENT, True))
@@ -850,14 +1372,19 @@ class Menu:
         if self.dialog:
             return [("←→", "move"), ("⏎", "choose"), ("esc", "cancel")]
         if self.page == "settings":
-            return [("↑↓", "move"), ("⏎", "change"), ("x", "remove"), ("esc", "back")]
-        return [("↑↓", "move"), ("⏎", "open"), ("n", "new"), ("x", "close"), ("c", "settings"), ("esc", "exit")]
+            return [("↑↓", "move"), ("⏎", "change"), ("x", "remove"), ("e", "edit config"), ("esc", "back")]
+        if self.page == "editor":
+            return [("↑↓", "move"), ("⏎", "choose"), ("esc", "skip")]
+        if self.query is not None:
+            return [("↑↓", "move"), ("⏎", "open"), ("esc", "back")]
+        return [("↑↓", "move"), ("⏎", "open"), ("/", "search"), ("n", "new"), ("x", "close"), ("c", "settings"),
+                ("esc", "exit")]
 
     def draw_footer(self, y, w, big=False):
         """Key hints; on narrow screens the gaps shrink, then the labels go.
         big (touch screens): blocks three lines high to tap, the key still written for a keyboard cover."""
         # touch: no buttons for what a tap already does (rows, their X, + NEW WINDOW), so the labels fit
-        keys = [(k, T(label)) for k, label in self.footer_keys() if not (big and k in ("↑↓", "←→", "⏎", "n", "x"))]
+        keys = [(k, T(label)) for k, label in self.footer_keys() if not (big and k in ("↑↓", "←→", "⏎", "/", "n", "x"))]
         msg = self.message
         attr = self.color(GREEN)
         self.footer_at, self.footer_rows = [], (y, y + (3 if big else 1))
@@ -938,13 +1465,20 @@ class Menu:
         self.dialog = None
         if pick == 0:
             do()
-            self.load()
+            self.reload()
             self.cur = max(0, min(self.cur, len(self.items) - 1))
         return not self.wins  # no windows left: nothing to show
 
     def close(self, i):
         tmux("kill-window", "-t", f"={self.session}:{i}")
         self.message = T("window {i} closed", i=i)
+
+    def reload(self):
+        """After a window or a device has gone: the list, and what is behind it."""
+        self.load()
+        if self.wins:
+            self.behind.load()
+            self.place()
 
     def save(self, message, *setting):
         save(*setting)
@@ -965,6 +1499,9 @@ class Menu:
             style = styles[(styles.index(style) + 1) % len(styles) if style in styles else 0]
             self.save(T("saved"), LOOK, "animation", style)
             return
+        if item[0] == "iterm":
+            self.save(T("from the next connection"), "intercom", "iterm_tabs", "no" if iterm_tabs(self.cfg) else "yes")
+            return
         if item[0] == "add":
             addr = item[1]
             name, mode = tailscale_peer(addr)
@@ -984,14 +1521,25 @@ class Menu:
             name = self.items[pos][1]
             self.ask(T("Remove {name}?", name=name), "remove", lambda: self.remove_device(name))
 
+    def choose_editor(self, pos):
+        """The answer to the question of the first time; it is saved, so it isn't asked again."""
+        create_config()
+        cmd = self.items[pos][1]
+        self.save(T("saved"), "intercom", "terminal_editor", cmd)
+        self.scroll = 0
+        self.start()
+
     def go(self, page):
-        self.page, self.cur, self.scroll, self.message = page, 0, 0, ""
+        self.page, self.cur, self.scroll, self.message, self.query = page, 0, 0, "", None
         self.load()
 
     def act(self, pos):
         """A row chosen: True when the menu should close."""
         if self.page == "settings":
             self.change(pos)
+            return False
+        if self.page == "editor":
+            self.choose_editor(pos)
             return False
         item = self.items[pos]
         if item is None:
@@ -1000,9 +1548,29 @@ class Menu:
             tmux("select-window", "-t", f"={self.session}:{item[0]}")
         return True
 
+    def search(self, query):
+        self.query, self.scroll = query, 0
+        self.load()
+        self.cur = 0 if query is not None else next((k for k, win in enumerate(self.items) if win and win[1]), 0)
+
     def on_key(self, k):
         """True when the menu should close."""
         self.armed = None
+        if k == self.key:
+            return True
+        if k == self.prefix:  # the keys tmux has after its prefix do the same here
+            self.after_prefix = True
+            return False
+        if self.after_prefix:
+            self.after_prefix = False
+            does = {ord("c"): "new-window", ord("n"): "next-window", ord("p"): "previous-window"}.get(k)
+            if does:
+                tmux(does, "-t", f"={self.session}:")
+                return True
+            if k == ord("&"):
+                i = self.behind.window
+                self.ask(T("Close window {i}?", i=i), "close", lambda: self.close(i))
+                return False
         if self.dialog:
             if k in (curses.KEY_LEFT, curses.KEY_RIGHT, 9):
                 self.dialog["pick"] ^= 1
@@ -1012,17 +1580,32 @@ class Menu:
                 self.dialog = None
             return False
         self.message = ""
+        if self.query is not None and (32 <= k < 256 or k in (8, 27, curses.KEY_BACKSPACE)):
+            if k == 27 or not self.query and k in (8, 127, curses.KEY_BACKSPACE):
+                self.search(None)
+            elif k in (8, 127, curses.KEY_BACKSPACE):
+                self.search(self.query.decode("utf-8", "ignore")[:-1].encode())
+            else:
+                self.search(self.query + bytes([k]))
+            return False
         if k in (27, ord("q")):
             if self.page == "settings":
                 self.go("windows")
                 return False
+            if self.page == "editor":
+                self.choose_editor(terminal_editors()[1])
+                return False
             return True
         if not self.items:
             return False
-        if k == curses.KEY_UP:
+        if k in (curses.KEY_UP, ord("k")):
             self.cur = (self.cur - 1) % len(self.items)
-        elif k == curses.KEY_DOWN:
+        elif k in (curses.KEY_DOWN, ord("j")):
             self.cur = (self.cur + 1) % len(self.items)
+        elif k in (curses.KEY_HOME, curses.KEY_END):
+            self.cur = 0 if k == curses.KEY_HOME else len(self.items) - 1
+        elif self.page == "windows" and k == ord("/"):
+            self.search(b"")
         elif k in (10, 13, curses.KEY_ENTER) or (self.page == "settings" and k in (curses.KEY_LEFT, curses.KEY_RIGHT)):
             return self.act(self.cur)
         elif k == ord("x"):
@@ -1031,6 +1614,13 @@ class Menu:
             return self.act(0)
         elif self.page == "windows" and k == ord("c"):
             self.go("settings")
+        elif self.page == "settings" and k == ord("e"):
+            cmd = shlex.join([sys.executable, os.path.realpath(__file__), "edit", self.client])
+            if editor(self.cfg, self.addr)[1]:
+                tmux("run-shell", "-b", cmd)
+            else:
+                tmux("new-window", "-t", f"={self.session}:", "-n", CONFIG.name, cmd)
+            return True
         elif self.page == "windows" and ord("0") <= k <= ord("9"):
             pos = next((p for p, item in enumerate(self.items) if item and item[0] == k - ord("0")), None)
             if pos is not None:
@@ -1053,11 +1643,13 @@ class Menu:
             if chr(c) in "Mm":
                 break
         m = re.fullmatch(r"\[<(\d+);(\d+);(\d+)([Mm])", seq)
+        if len(seq) == 1 and META | ord(seq) in (self.key, self.prefix):
+            return META | ord(seq)
         if not m:
             for c in reversed(seq):  # esc and then other keys, typed fast: they are read next
                 curses.ungetch(ord(c))
             return 27
-        return int(m[1]), int(m[2]) - 1, int(m[3]) - 1, m[4] == "m"
+        return int(m[1]), int(m[2]) - 1 - self.x0, int(m[3]) - 1 - self.y0, m[4] == "m"
 
     def on_mouse(self, b, mx, my, released):
         """True when the menu should close. A tap acts on release, only if the finger stayed put;
@@ -1086,7 +1678,25 @@ class Menu:
         press, self.press = self.press, None
         return self.tap(mx, press[0]) if press and not press[2] else False
 
+    def tap_outside(self, y, x):
+        """On the page, or on the X that was the hamburger: close. The tabs, their X and "+" do what they do in the bar."""
+        spot = self.behind.spot(y, x)
+        if spot == "right":
+            tmux("new-window", "-t", f"={self.session}:", "-c", "#{pane_current_path}")
+        elif spot == "user|close":
+            tmux("run-shell", "-b", shlex.join([os.path.realpath(__file__), "close", self.client, self.session,
+                                                self.behind.window]))
+        elif spot.startswith("window|"):
+            tmux("select-window", "-t", f"={self.session}:{spot[7:]}")
+        return True
+
     def tap(self, mx, my):
+        h, w = self.scr.getmaxyx()
+        if not (-self.box <= my < h + self.box and -self.box <= mx < w + self.box):  # the border is the menu's
+            if self.dialog:
+                self.dialog = None
+                return False
+            return self.tap_outside(my + self.y0, mx + self.x0)
         if self.footer_rows and self.footer_rows[0] <= my < self.footer_rows[1]:  # a key hint is a button
             key = next((k for x0, x1, k in self.footer_at if x0 <= mx < x1), "")
             code = {"⏎": 10, "esc": 27}.get(key, ord(key) if len(key) == 1 else None)
@@ -1104,14 +1714,14 @@ class Menu:
             pos = self.row_at[my]
             item = self.items[pos]
             self.cur = pos
-            removable = item is not None and item[0] not in ("anim", "add")
+            removable = item is not None and item[0] not in ("anim", "iterm", "add", "editor")
             if removable and mx >= self.lw - 12:  # the "X", or the question it turned into
                 if not (armed and armed[0] == item and time.monotonic() - armed[1] < 4):
                     self.armed = (item, time.monotonic())  # first tap: ask, in place
                     return False
                 if self.page == "windows":  # second tap: no dialog, it was asked already
                     self.close(item[0])
-                    self.load()
+                    self.reload()
                     self.cur = max(0, min(self.cur, len(self.items) - 1))
                     return not self.wins
                 self.remove_device(item[1])
@@ -1127,10 +1737,16 @@ class Menu:
             self.cur = max(0, min(self.cur + step, len(self.items) - 1))
 
     def run(self):
+        """True when the screen changed size: a popup can't grow, the menu has to open again."""
+        seen = time.monotonic()
         while True:
             self.scr.timeout(80 if self.animating else 1000)  # the intercom, or just the clock
             self.draw()
             k = self.read_key()
+            if k == curses.KEY_RESIZE or time.monotonic() - seen > 2:
+                seen = time.monotonic()
+                if self.behind.ask("#{client_width}", "#{client_height}") != [str(self.behind.w), str(self.behind.h)]:
+                    return True
             if isinstance(k, tuple):
                 if self.on_mouse(*k):
                     return
@@ -1140,15 +1756,18 @@ class Menu:
 
 def menu(scr, client, session):
     curses.curs_set(0)
-    init_colors(palette(load_config()))
+    cfg = load_config()
+    init_colors(palette(cfg), load_theme(cfg.get(LOOK, "theme"))[1]["layout"] == "folders")
     # the mouse in SGR mode with drags (1006, 1002), read by Menu.read_key rather than by curses
     sys.stdout.write("\033[?1002h\033[?1006h")
     sys.stdout.flush()
     try:
-        Menu(scr, client, session).run()
+        again = Menu(scr, client, session).run()
     finally:
         sys.stdout.write("\033[?1002l\033[?1006l")
         sys.stdout.flush()
+    if again:
+        tmux("run-shell", "-b", shlex.join([os.path.realpath(__file__), "popup", client, session]))
 
 
 def check():
@@ -1159,7 +1778,11 @@ def check():
     print("devices:", devices(cfg) or "none")
     for problem in load_theme(cfg.get(LOOK, "theme"))[2]:
         print("theme:", problem)
+    if cfg.get("intercom", "key").strip() != menu_key(cfg):
+        print("key: it has to be one like C-Space, M-w or F5, not", cfg.get("intercom", "key"))
     assert all(len(t) == 6 and all(0 <= c < 256 for c in t) for t in THEMES.values()), "six xterm-256 colours a theme"
+    if is_app(words(cfg.get("intercom", "terminal_editor"))):
+        print("terminal_editor: it has to work in a terminal; for a desktop app, tmux's `editor` option")
     ours = THEME_DIRS[1:]  # a theme of the user's with the same name must not count here
     for f in ours[0].glob("*.ini"):
         assert not load_theme(f.stem, ours)[2], load_theme(f.stem, ours)[2]
@@ -1173,6 +1796,9 @@ def check():
     assert set_key("", "devices", "pad", "x") == "[devices]\npad = x\n", "a missing file or section is added"
     assert set_key("[lobby]\n", "devices", "pad", "x") == "[lobby]\n\n[devices]\npad = x\n"
     parsed = configparser.ConfigParser(interpolation=None)
+    parsed.read_string(TEMPLATE)
+    assert dict(parsed["intercom"]) == {**DEFAULTS, **OWN_DEFAULTS}, "the template has the defaults"
+    parsed = configparser.ConfigParser(interpolation=None)
     parsed.read_string("[devices]\npad = 100.64.0.2, touch\nbroken = 1.1.1.1\nbad = 1.1.1.2, nope\n")
     assert devices(parsed) == {"pad": ("100.64.0.2", "touch")}, "lines that don't parse are skipped"
     assert (mode_of(parsed, "100.64.0.2"), mode_of(parsed, "")) == ("touch", "keyboard")
@@ -1183,6 +1809,18 @@ def check():
     assert pix[0] is None and pix[12 * 24 + 12] is not None, "empty corner, solid middle"
     dots = cells(intercom_model(), 8, 4, "braille", 0.3, 0.2, lambda part, light: 200)
     assert dots and all(0x2800 < ord(ch) <= 0x28ff and bg == -1 for _, _, ch, _, bg in dots), "braille: dots, one colour"
+    assert captured("a\x1b[1;38;5;9mb\x1b[48;2;255;0;0m\n\x0eq\x0f\x1b[mc") == [
+        [("a", PLAIN), ("b", (9, -1, BOLD))], [("─", (9, 196, BOLD)), ("c", PLAIN)]], "colours of a page"
+    row = bar_line("#[range=left bg=colour2]ab#[norange default]日##[x#[align=right range=window|3]+", 9, PLAIN)
+    assert "".join(c[0] for c in row) == "ab日#[x +" and len(row) == 9 and row[1][1:] == [(-1, 2, 0), "left"] \
+        and row[8][2] == "window|3", row
+    assert [key_code(k) for k in ("C-Space", "C-b", "w", "Up", "")] == [0, 2, ord("w"), None, None]
+    assert key_code("M-w") == META | ord("w")
+    assert [fit(c, 8) for c in (-1, 3, 16, 235, 255, 196)] == [-1, 3, 0, 0, 7, 1] and fit(235, 256) == 235
+    for key, works in (("C-Space", True), ("M-w", True), ("F5", True), ("C-@", False), ("M-Left", False), ("w", False),
+                       ("", False)):
+        parsed.read_dict({"intercom": {"key": key}})
+        assert bool(menu_key(parsed)) == works, key
     session = tmux("display", "-p", "#{session_name}").strip() if shutil.which("tmux") else ""
     if session:
         wins = windows(session)
@@ -1210,8 +1848,12 @@ if __name__ == "__main__":
             title(args[0], again=len(args) > 1)
         elif cmd == "popup" and len(args) == 2:
             popup(*args)
+        elif cmd == "edit":
+            edit(*args[:1])
         elif cmd == "close" and len(args) == 3:
             close_tab(*args)
+        elif cmd == "attach":
+            attach()
         elif cmd == "menu" and len(args) == 2:
             os.environ.setdefault("ESCDELAY", "25")
             curses.wrapper(menu, *args)

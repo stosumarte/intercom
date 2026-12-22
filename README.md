@@ -13,7 +13,8 @@ tablet and the phone.
   The red `X` asks `close?`; a second tap within 4 seconds closes the window.
 - **On a narrow screen**, when the tabs don't fit, the bar shows the current window: a tap on it opens the menu.
 - **Window menu** over the terminal: open, close, add windows, with the folder and program of each.
-  Full screen under 80 columns.
+  It opens with `☰` or `ctrl-space`, and closes with the same: `☰` turns into `×`. A tap outside closes it too.
+  Under 80 columns it takes all the page, above the bar.
 - **Touch and keyboard**: devices you mark as touch get rows three lines high, swipe to scroll and big buttons;
   the others get one-line rows. The keys work everywhere.
 - **Claude Code**: windows running it start with `✻`.
@@ -40,29 +41,49 @@ It sets the status bar, the mouse, the window names and `window-size latest`; ev
 
 ## From the phone and the tablet
 
-Any SSH or mosh app works. To land in the shared session at login, put this at the very top of the `~/.zshrc`
+Any SSH or mosh app works. To land in the shared session, `main`, at login, put this at the very top of the `~/.zshrc`
 (or `~/.bashrc`) of the computer:
 
 ```sh
-[[ -n $SSH_CONNECTION && -z $TMUX && -t 0 ]] && exec tmux new -A -s main
+[[ -n $SSH_CONNECTION && -z $TMUX && -t 0 ]] && exec intercom attach
 ```
 
 The windows fit the device used last. To turn on touch mode, open the menu from the device, press `c` (settings)
 and `ADD THIS DEVICE`: its name comes from Tailscale when you use it, and iPhones, iPads and Androids start in
 touch mode. Enter or a tap on a device changes its mode.
 
-With iTerm2 on the Mac the windows can be native tabs: set the profile's command to `tmux -CC new -A -D -s main`.
+With a clone, write the path of the script instead of `intercom`.
 
-## Keys of the menu
+## iTerm2 on the Mac
+
+Set the profile's command to `intercom attach`, with its full path. **Use iTerm native tabs?** is a question of the
+menu's settings, `iterm_tabs` in the config:
+
+- **yes** (default): the windows are iTerm's own tabs. All the devices are in sync: changing window on one changes it
+  on the others.
+- **no**: the Mac has the tab bar too, and each device stays on its own window. The windows are the same for all: one
+  opened or closed on a device appears or goes on the others.
+
+A change counts from the next connection.
+
+## Keys
+
+`ctrl-space` opens the menu and closes it; `key` in the config changes it. It works without tmux's prefix, so the
+programs in tmux don't get that key any more. If it is your prefix, or macOS or iPadOS keeps it to change the input
+language, choose another one, as `M-w` or `F5`. With a keyboard the menu starts on the window you used before, so
+`ctrl-space` `enter` goes back and forth between two windows. In the menu:
 
 | key | does |
 | --- | --- |
-| `↑` `↓` `enter` | move, open |
+| `↑` `↓` or `k` `j`, `home` `end`, `enter` | move, open |
+| `/` | search by window, folder or program; `esc` goes back to the whole list |
 | `0`-`9` | go to that window |
 | `n` | new window |
 | `x` | close the window, or remove the device, after a question |
 | `c` | settings: animation and devices |
+| `e` | in the settings: the config in your editor; what you save takes effect when you close it |
 | `esc` `q` | back, exit |
+| `prefix` `c`, `n`, `p`, `&` | as in tmux: new window, next, previous, close |
 
 ## Config
 
@@ -78,6 +99,12 @@ accent =
 language = auto
 # the intercom in the menu: 3d (turning), static, braille, braille_static or off
 animation = 3d
+# the key that opens and closes the menu, by itself: C-Space, M-w, F5...; empty = none
+key = C-Space
+# on the Mac: yes = iTerm native tabs, all the devices in sync; no = the tab bar, each device on its own window
+iterm_tabs = yes
+# the editor for this file in a terminal: from a phone or a tablet, or without a desktop one. Empty = the menu asks
+terminal_editor =
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
 
@@ -86,16 +113,21 @@ labels = no
 # tablet = 100.64.0.1, touch
 ```
 
-After changing colours or language, `tmux source-file ~/.tmux.conf`. `intercom --check` prints what it reads.
+The menu's settings open it with `e`. On the computer that is the desktop editor, if you set one as tmux's `editor`
+option: `set -s editor "code --wait"` in `~/.tmux.conf`. From a phone or a tablet, or without a desktop one, it is
+`terminal_editor`: the menu asks which one the first time it opens, among those installed (nano, vim, nvim, micro,
+hx, emacs).
+
+If you change the config elsewhere, `tmux source-file ~/.tmux.conf`. `intercom --check` prints what it reads.
 
 ## Themes
 
-`theme = dusk` gives tabs of two lines, the window and its folder, over a checkerboard:
+`theme = dusk` gives tabs of two lines, the window, then its number and folder, over a checkerboard:
 
 ```
-  ▁▁▁
-  ━━━  ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄   ╺╋╸
-  ▔▔▔  ▄ site ▀▄▀▄▀  bakery       ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄
+
+   ≡   ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄   ╺╋╸
+       ▄ 0 site ▀▄▀  1 bakery     ▄ 2 notes ▀▄▀▄▀▄▀▄▀▄
 ```
 
 To install a theme, put its file in `~/.config/intercom/themes/` and its name, without `.ini`, in the config.
@@ -105,7 +137,7 @@ To make one, copy [themes/dusk.ini](themes/dusk.ini) there under another name an
 [colors]
 # xterm-256 numbers: accent, dim, green, red, line
 accent = 135
-# only for the folders layout: tab, tab_texture, back, back_texture, button, close
+# only for the folders layout: tab, tab_texture, back, back_texture, button, close, number
 tab = 55
 
 [bar]
@@ -134,8 +166,8 @@ orange while the session waits for you. Without it, Claude Code's own title stay
 ## Working on it
 
 - Never `switch-client` from a hook: iTerm reads it as a session change and closes its tabs.
-- Never one grouped session per device: iTerm sends `select-window` without a session, and a click on the Mac
-  moves the tablet.
+- With iTerm native tabs, never one grouped session per device: iTerm sends `select-window` without a session, and
+  a click on the Mac moves the tablet.
 - Whatever `run-shell` starts must exit 0, or the error shows up on another device's screen.
 
 To release, bump `__version__` in `intercom` and push to main: CI runs `intercom --check`, publishes the release
