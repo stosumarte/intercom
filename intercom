@@ -290,7 +290,8 @@ THEMES = {
 THEME_DIRS = CONFIG_HOME / "intercom" / "themes", Path(__file__).resolve().parent / "themes"
 BAR = {"layout": ("blocks", "folders"), "texture": ("yes", "no")}  # the first is the default
 # colours only the folders layout uses -> the one they take when the theme doesn't say
-EXTRA = {"tab": 237, "tab_texture": "tab", "back": 235, "back_texture": "back", "button": "green", "close": "accent"}
+EXTRA = {"tab": 237, "tab_texture": "tab", "back": 235, "back_texture": "back", "button": "green", "close": "accent",
+         "number": "accent"}
 
 
 def theme_file(name, dirs=THEME_DIRS):
@@ -1065,7 +1066,7 @@ class Menu:
         if clock:
             self.put(0, w - len(clock), clock, self.color(TITLE))
 
-    def draw_tab(self, y, lw, item, sel, title, detail, bg="tab", x=False):
+    def draw_tab(self, y, lw, item, sel, title, detail, bg="tab", x=False, number=""):
         """A row of the folders layout, for fingers: two lines as a tab of the bar, then the checkerboard."""
         end = lw
         if x:
@@ -1080,7 +1081,8 @@ class Menu:
             self.put(y + k, 0, " " * end, attr)
             self.put(y + k, end - weave, "▀▄" * (weave // 2), self.mix("tab_texture", "tab"))
             self.put(y + k, 0, "▌" if sel else " ", self.mix(16 if bg == "button" else "button", bg, True))
-            self.put(y + k, 2, text, attr, width=end - weave - 3)
+            at = self.put(y + k, 2, number, self.mix("number", bg, True)) + 1 if k and number else 2
+            self.put(y + k, at, text, attr, width=end - weave - 1 - at)
         if bg == -1 and x and self.page == "windows":  # the window in use
             self.put(y, end - 2, "●", self.color(GREEN))
 
@@ -1111,8 +1113,8 @@ class Menu:
                 self.draw_tab(y, lw, item, sel, "+ " + T("NEW WINDOW"), "", bg="button")
             else:
                 i, active, path, cmd, _, name = item
-                self.draw_tab(y, lw, item, sel, f"{i}  {name}", f"{os.path.basename(path) or '/'} · {cmd}",
-                              bg=-1 if active else "tab", x=True)
+                self.draw_tab(y, lw, item, sel, name, f"{os.path.basename(path) or '/'} · {cmd}",
+                              bg=-1 if active else "tab", x=True, number=str(i))
             return
         c = lambda role, bold=False: self.color(role, sel, bold)
         mid = self.row_bar(y, tall, lw, sel)

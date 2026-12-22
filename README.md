@@ -100,12 +100,12 @@ After changing colours or language, `tmux source-file ~/.tmux.conf`. `intercom -
 
 ## Themes
 
-`theme = dusk` gives tabs of two lines, the window and its folder, over a checkerboard:
+`theme = dusk` gives tabs of two lines, the window, then its number and folder, over a checkerboard:
 
 ```
 
    ≡   ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄   ╺╋╸
-       ▄ site ▀▄▀▄▀  bakery       ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄
+       ▄ 0 site ▀▄▀  1 bakery     ▄ 2 notes ▀▄▀▄▀▄▀▄▀▄
 ```
 
 To install a theme, put its file in `~/.config/intercom/themes/` and its name, without `.ini`, in the config.
@@ -115,7 +115,7 @@ To make one, copy [themes/dusk.ini](themes/dusk.ini) there under another name an
 [colors]
 # xterm-256 numbers: accent, dim, green, red, line
 accent = 135
-# only for the folders layout: tab, tab_texture, back, back_texture, button, close
+# only for the folders layout: tab, tab_texture, back, back_texture, button, close, number
 tab = 55
 
 [bar]
