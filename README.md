@@ -56,8 +56,9 @@ With iTerm2 on the Mac the windows can be native tabs: set the profile's command
 
 ## Keys
 
-`prefix` `w` (`ctrl-b` `w`, if you haven't changed the prefix) opens the menu; `key` in the config changes it. That is
-the key of tmux's own window list, still there with `prefix` `s`. With a keyboard the menu starts on the window you used
+`prefix` `w` (`ctrl-b` `w`, if you haven't changed the prefix) opens the menu; `key` in the config changes it: a letter
+comes after the prefix, `C-Space`, `M-w` or `F5` work by themselves, in one press, but no program in tmux gets that
+key any more. `prefix` `w` was tmux's own window list, still there with `prefix` `s`. With a keyboard the menu starts on the window you used
 before, so `prefix` `w` `enter` goes back and forth between two windows. In the menu:
 
 | key | does |
@@ -85,7 +86,7 @@ accent =
 language = auto
 # the intercom in the menu: 3d (turning), static, braille, braille_static or off
 animation = 3d
-# the key that opens the menu, after the prefix; empty = none
+# the key that opens and closes the menu: a letter, after the prefix, or C-Space, M-w, F5... alone; empty = none
 key = w
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
@@ -102,9 +103,9 @@ After changing colours or language, `tmux source-file ~/.tmux.conf`. `intercom -
 `theme = dusk` gives tabs of two lines, the window and its folder, over a checkerboard:
 
 ```
-  ▁▁▁
-  ━━━  ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄   ╺╋╸
-  ▔▔▔  ▄ site ▀▄▀▄▀  bakery       ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄
+
+   ≡   ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄   ╺╋╸
+       ▄ site ▀▄▀▄▀  bakery       ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄
 ```
 
 To install a theme, put its file in `~/.config/intercom/themes/` and its name, without `.ini`, in the config.

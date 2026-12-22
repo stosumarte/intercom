@@ -581,15 +581,31 @@ def last_window(session):
     return int(out[0]) if out else None
 
 
+def alone(key):
+    """C-Space, M-w, F5: keys pressed by themselves. A plain one, as w, comes after tmux's prefix."""
+    return re.match(r"([CMS]-|F\d)", key)
+
+
 def bind_key(key):
-    """The key that opens the menu, after the prefix. The one set before, if another, goes."""
-    old = tmux("show", "-gqv", "@ic_key").strip()
-    if old and old != key:
-        tmux("unbind", old)
-    if key:
-        tmux("bind", "-N", "Open the intercom menu", key, "run-shell", "-b",
+    """The key that opens the menu. The one set before, if another, goes."""
+    old, new = tmux("show", "-gqv", "@ic_key").split(), ["root" if alone(key) else "prefix", key] if key else []
+    if len(old) == 2 and old != new:
+        tmux("unbind", "-T", *old)
+    if new:
+        tmux("bind", "-N", "Open the intercom menu", "-T", *new, "run-shell", "-b",
              "#{q:@intercom} popup #{q:client_name} #{q:session_name}")
-    tmux("set", "-g", "@ic_key", key)
+    tmux("set", "-g", "@ic_key", " ".join(new))
+
+
+def key_code(key):
+    """What curses reads for a tmux key: C-Space, C-x, F5 or a single character; None for the others."""
+    if key == "C-Space":
+        return 0
+    if re.fullmatch(r"C-[a-z]", key):
+        return ord(key[2]) & 31
+    if re.fullmatch(r"F\d+", key):
+        return curses.KEY_F0 + int(key[1:])
+    return ord(key) if len(key) == 1 else None
 
 
 def theme():
@@ -827,9 +843,9 @@ class Menu:
         self.cur = next((k + 1 for k, win in enumerate(self.wins) if win[0] == last),
                         next((k + 1 for k, win in enumerate(self.wins) if win[1]), 0))
         prefix = tmux("show", "-gv", "prefix").strip()
-        self.prefix = ord(prefix[2]) & 31 if re.fullmatch(r"C-[a-z]", prefix) else None
-        self.after_prefix = False
-        self.key = self.cfg.get("intercom", "key").strip()
+        self.prefix, self.after_prefix = key_code(prefix), False
+        key = self.cfg.get("intercom", "key").strip()
+        self.key, self.key_alone = key_code(key), alone(key)
         self.scroll = 0
         self.dialog = None  # {"text", "yes", "do", "pick", "rects", "box"}
         self.message = ""
@@ -1315,12 +1331,14 @@ class Menu:
     def on_key(self, k):
         """True when the menu should close."""
         self.armed = None
+        if self.key_alone and k == self.key:
+            return True
         if k == self.prefix:  # the keys tmux has after its prefix do the same here, the menu's own one closes it
             self.after_prefix = True
             return False
         if self.after_prefix:
             self.after_prefix = False
-            if self.key and k == ord(self.key[0]) and len(self.key) == 1:
+            if not self.key_alone and k == self.key:
                 return True
             if k == ord("c"):
                 tmux("new-window", "-t", f"={self.session}:")
@@ -1547,6 +1565,8 @@ def check():
     row = bar_line("#[range=left bg=colour2]ab#[norange default]日##[x#[align=right range=window|3]+", 9, PLAIN)
     assert "".join(c[0] for c in row) == "ab日#[x +" and len(row) == 9 and row[1][1:] == [(-1, 2, 0), "left"] \
         and row[8][2] == "window|3", row
+    assert [key_code(k) for k in ("C-Space", "C-b", "w", "Up", "")] == [0, 2, ord("w"), None, None]
+    assert alone("C-Space") and alone("F5") and not alone("w") and not alone("F")
     session = tmux("display", "-p", "#{session_name}").strip() if shutil.which("tmux") else ""
     if session:
         wins = windows(session)
