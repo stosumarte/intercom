@@ -291,19 +291,19 @@ BAR = {"layout": ("blocks", "folders"), "texture": ("yes", "no")}  # the first i
 EXTRA = {"tab": 237, "tab_texture": "tab", "back": 235, "back_texture": "back", "button": "green", "close": "accent"}
 
 
-def theme_file(name):
+def theme_file(name, dirs=THEME_DIRS):
     """The file of a theme, or None: a built-in one, or a name that isn't a plain file name."""
     if not re.fullmatch(r"[\w-]+", name):
         return None
-    return next((f for f in (d / f"{name}.ini" for d in THEME_DIRS) if f.is_file()), None)
+    return next((f for f in (d / f"{name}.ini" for d in dirs) if f.is_file()), None)
 
 
-def load_theme(name):
+def load_theme(name, dirs=THEME_DIRS):
     """(colours, bar options, problems) of a theme. What a file leaves out or gets wrong keeps its default."""
     t = THEMES.get(name, THEMES["claude"])
     colours = {"accent": t[0], "dim": t[1], "green": t[2], "red": t[4], "line": t[5]}
     bar, problems = {key: values[0] for key, values in BAR.items()}, []
-    path = theme_file(name)
+    path = theme_file(name, dirs)
     if path:
         ini = configparser.ConfigParser(interpolation=None)
         try:
@@ -311,6 +311,7 @@ def load_theme(name):
         except (configparser.Error, UnicodeDecodeError, OSError) as e:
             problems.append(f"{path}: {e}")
             ini = configparser.ConfigParser()
+        problems += [f"{path}: unknown section [{s}]" for s in ini.sections() if s not in ("colors", "bar")]
         for key, value in ini.items("colors") if ini.has_section("colors") else ():
             if (key in colours or key in EXTRA) and re.fullmatch(r"[0-9]{1,3}", value) and int(value) < 256:
                 colours[key] = int(value)
@@ -1159,9 +1160,10 @@ def check():
     for problem in load_theme(cfg.get(LOOK, "theme"))[2]:
         print("theme:", problem)
     assert all(len(t) == 6 and all(0 <= c < 256 for c in t) for t in THEMES.values()), "six xterm-256 colours a theme"
-    for f in (Path(__file__).resolve().parent / "themes").glob("*.ini"):
-        assert not load_theme(f.stem)[2], load_theme(f.stem)[2]
-    assert load_theme("ocean")[0]["accent"] == 75 and load_theme("ocean")[1]["layout"] == "blocks"
+    ours = THEME_DIRS[1:]  # a theme of the user's with the same name must not count here
+    for f in ours[0].glob("*.ini"):
+        assert not load_theme(f.stem, ours)[2], load_theme(f.stem, ours)[2]
+    assert load_theme("ocean", ours)[0]["accent"] == 75 and load_theme("ocean", ours)[1]["layout"] == "blocks"
     assert load_theme("../ocean")[2] and theme_file("../dusk") is None, "a theme is a name, not a path"
     assert all(re.findall(r"{\w+}", en) == re.findall(r"{\w+}", it) for en, it in IT.items()), "same {names}"
     text = "# mine\n[lobby]\ntheme = ember\n\n[devices]\npad = 1.2.3.4, touch\n\n[arturo]\nenabled = auto\n"
