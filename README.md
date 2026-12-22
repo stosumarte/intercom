@@ -17,7 +17,8 @@ tablet and the phone.
 - **Touch and keyboard**: devices you mark as touch get rows three lines high, swipe to scroll and big buttons;
   the others get one-line rows. The keys work everywhere.
 - **Claude Code**: windows running it start with `✻`.
-- One Python file, standard library only, and one tmux config.
+- **Themes** change the colours and the layout of the bar; a theme is a small file you can copy and edit.
+- One Python file, standard library only, and a tmux config.
 
 Needs tmux 3.4 or later and Python 3 (on macOS: `xcode-select --install`). Built and used on macOS;
 Linux should work but is untested.
@@ -69,7 +70,7 @@ With iTerm2 on the Mac the windows can be native tabs: set the profile's command
 
 ```ini
 [intercom]
-# colours: claude, ember, ocean, forest, violet or mono
+# colours: claude, ember, ocean, forest, violet or mono; dusk, or the name of a file of yours (see Themes)
 theme = claude
 # xterm-256 colour of the active tab and the highlight; empty = the theme's
 accent =
@@ -86,6 +87,36 @@ labels = no
 ```
 
 After changing colours or language, `tmux source-file ~/.tmux.conf`. `intercom --check` prints what it reads.
+
+## Themes
+
+`theme = dusk` gives tabs of two lines, the window and its folder, over a checkerboard:
+
+```
+  ▁▁▁
+  ━━━  ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄   ╺╋╸
+  ▔▔▔  ▄ ~/site ▀▄▀  ~/bakery     ▄ ~/notes ▀▄▀▄▀▄▀▄▀▄
+```
+
+To install a theme, put its file in `~/.config/intercom/themes/` and its name, without `.ini`, in the config.
+To make one, copy [themes/dusk.ini](themes/dusk.ini) there under another name and edit it:
+
+```ini
+[colors]
+# xterm-256 numbers: accent, dim, green, red, line
+accent = 135
+# only for the folders layout: tab, tab_texture, back, back_texture, button, close
+tab = 55
+
+[bar]
+# blocks: the bar above; folders: tabs of two lines, the window and its folder
+layout = folders
+# folders: the checkerboard, yes or no
+texture = yes
+```
+
+Everything is optional. A file holds only colours and these options, never tmux code, so a theme from someone else
+can't run anything. `intercom --check` lists the lines it doesn't understand.
 
 ## With lobby
 
