@@ -7,6 +7,7 @@ tmux.conf calls it:
     intercom theme                         copy the colour theme into the tab bar (@ic_* options)
     intercom title PANE                    a pane title changed: put ✻ before it when Claude Code runs there
     intercom popup CLIENT SESSION          the window menu, floating over the terminal (full screen on a phone)
+    intercom edit [CLIENT]                 the config in tmux's editor, or in a terminal one for a client over SSH
     intercom close CLIENT SESSION INDEX    a tap on a tab's X: the first asks "close?", a second
                                            within 4 seconds closes the window
 and the popup runs `intercom menu CLIENT SESSION`.
@@ -46,6 +47,7 @@ IT = {  # English text -> Italian; {names} must match
     "window {i} closed": "finestra {i} chiusa", "{name} removed": "{name} tolto", "saved": "salvato",
     "move": "muovi", "open": "apri", "new": "nuova", "change": "cambia", "choose": "scegli",
     "exit": "esci", "back": "indietro", "settings": "impostazioni", "search": "cerca",
+    "edit config": "modifica config",
     "nothing found": "niente con questo nome",
     "touch": "touch", "keyboard": "tastiera",
     "ADD THIS DEVICE": "AGGIUNGI QUESTO DISPOSITIVO",
@@ -82,10 +84,32 @@ def set_language(cfg):
 
 # ── config and devices ────────────────────────────────────────────────────────────────
 
+TEMPLATE = """[intercom]
+# colours: claude, ember, ocean, forest, violet or mono; dusk, or the name of a file of yours (see Themes)
+theme = claude
+# xterm-256 colour of the active tab and the highlight; empty = the theme's
+accent =
+# en, it, or auto (from $LANG)
+language = auto
+# the intercom in the menu: 3d (turning), static, braille, braille_static or off
+animation = 3d
+# the key that opens and closes the menu: a letter, after the prefix, or C-Space, M-w, F5... alone; empty = none
+key = w
+# with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
+labels = no
+
+[devices]
+# name = address (the first field of SSH_CONNECTION), touch or keyboard
+# tablet = 100.64.0.1, touch
+"""  # the config `edit` starts from when there is none: the defaults, as in the README
+DEFAULTS = {"theme": "claude", "accent": "", "language": "auto", "animation": "3d"}  # lobby's config has them too
+OWN_DEFAULTS = {"labels": "no", "key": "w"}
+
+
 def load_config():
     cfg = configparser.ConfigParser(interpolation=None)
-    cfg.read_dict({LOOK: {"theme": "claude", "accent": "", "language": "auto", "animation": "3d"}, "devices": {}})
-    cfg.read_dict({"intercom": {"labels": "no", "key": "w"}})
+    cfg.read_dict({LOOK: DEFAULTS, "devices": {}})
+    cfg.read_dict({"intercom": OWN_DEFAULTS})
     cfg.read(CONFIG)
     return cfg
 
@@ -635,6 +659,30 @@ def close_tab(client, session, index):
         tmux("refresh-client", "-S", "-t", client)
 
 
+APPS = {"code", "code-insiders", "codium", "cursor", "windsurf", "zed", "subl", "mate", "bbedit"}
+
+
+def editor(addr=""):
+    """(command, is an app) of tmux's `editor`: $VISUAL or $EDITOR when tmux started, else vi. An app opens on the
+    computer: a device that comes from another address gets vi."""
+    cmd = shlex.split(tmux("show", "-sv", "editor").strip()) or ["vi"]
+    app = os.path.basename(cmd[0]) in APPS
+    return (["vi"], False) if app and addr else (cmd, app)
+
+
+def edit(client=""):
+    """The config in the editor; once it is closed, what was saved takes effect."""
+    cmd, app = editor(client_address(client) if client else "")
+    if not CONFIG.exists():
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG.write_text(TEMPLATE)
+    before = CONFIG.read_text()
+    subprocess.run([*cmd, str(CONFIG)], stdout=subprocess.DEVNULL if app else None)  # run-shell would show it
+    if CONFIG.read_text() != before:
+        for path in tmux("display", "-p", "#{config_files}").strip().split(","):
+            tmux("source-file", path)
+
+
 # ── behind the menu ───────────────────────────────────────────────────────────────────
 
 BOLD, FAINT, ITALIC, UNDERLINE, REVERSE = 1, 2, 4, 8, 16
@@ -826,7 +874,8 @@ def popup(client, session):
     cmd = shlex.join([sys.executable, os.path.realpath(__file__), "menu", client, session])
     first = shlex.quote(f.name)
     tmux("display-popup", "-c", client, "-E", "-B", "-s", "bg=terminal,fg=terminal", "-x", "0", "-y", "0",
-         "-w", str(behind.w), "-h", str(behind.h), f"/bin/cat {first}; /bin/rm -f {first}; exec {cmd}")
+         "-w", str(behind.w), "-h", str(behind.h), f"/bin/cat {first}; exec {cmd}")
+    os.unlink(f.name)  # the popup has closed, or never opened
 
 
 # ── menu ──────────────────────────────────────────────────────────────────────────────
@@ -871,8 +920,8 @@ class Menu:
         b, h, w = self.behind, *self.screen.getmaxyx()
         page = h - b.bar_rows
         self.box = False
-        if w < 80:
-            y, height, x, width = (b.page_y, page, 0, w) if page >= 12 else (0, h, 0, w)  # a phone in landscape
+        if w < 80 or page < 12:  # with few rows, a phone in landscape, it takes those of the bar too
+            y, height, x, width = (b.page_y, page, 0, w) if page >= 12 else (0, h, 0, w)
         else:
             # title and rule, rows, rule and footer (touch: no blank above the rows, buttons and a free line below)
             n = len(self.wins) + 1
@@ -1165,7 +1214,7 @@ class Menu:
         if self.dialog:
             return [("←→", "move"), ("⏎", "choose"), ("esc", "cancel")]
         if self.page == "settings":
-            return [("↑↓", "move"), ("⏎", "change"), ("x", "remove"), ("esc", "back")]
+            return [("↑↓", "move"), ("⏎", "change"), ("x", "remove"), ("e", "edit config"), ("esc", "back")]
         if self.query is not None:
             return [("↑↓", "move"), ("⏎", "open"), ("esc", "back")]
         return [("↑↓", "move"), ("⏎", "open"), ("/", "search"), ("n", "new"), ("x", "close"), ("c", "settings"),
@@ -1386,6 +1435,13 @@ class Menu:
             return self.act(0)
         elif self.page == "windows" and k == ord("c"):
             self.go("settings")
+        elif self.page == "settings" and k == ord("e"):
+            cmd = shlex.join([sys.executable, os.path.realpath(__file__), "edit", self.client])
+            if editor(self.addr)[1]:
+                tmux("run-shell", "-b", cmd)
+            else:
+                tmux("new-window", "-t", f"={self.session}:", "-n", CONFIG.name, cmd)
+            return True
         elif self.page == "windows" and ord("0") <= k <= ord("9"):
             pos = next((p for p, item in enumerate(self.items) if item and item[0] == k - ord("0")), None)
             if pos is not None:
@@ -1552,6 +1608,9 @@ def check():
     assert set_key("", "devices", "pad", "x") == "[devices]\npad = x\n", "a missing file or section is added"
     assert set_key("[lobby]\n", "devices", "pad", "x") == "[lobby]\n\n[devices]\npad = x\n"
     parsed = configparser.ConfigParser(interpolation=None)
+    parsed.read_string(TEMPLATE)
+    assert dict(parsed["intercom"]) == {**DEFAULTS, **OWN_DEFAULTS}, "the template has the defaults"
+    parsed = configparser.ConfigParser(interpolation=None)
     parsed.read_string("[devices]\npad = 100.64.0.2, touch\nbroken = 1.1.1.1\nbad = 1.1.1.2, nope\n")
     assert devices(parsed) == {"pad": ("100.64.0.2", "touch")}, "lines that don't parse are skipped"
     assert (mode_of(parsed, "100.64.0.2"), mode_of(parsed, "")) == ("touch", "keyboard")
@@ -1596,6 +1655,8 @@ if __name__ == "__main__":
             title(args[0], again=len(args) > 1)
         elif cmd == "popup" and len(args) == 2:
             popup(*args)
+        elif cmd == "edit":
+            edit(*args[:1])
         elif cmd == "close" and len(args) == 3:
             close_tab(*args)
         elif cmd == "menu" and len(args) == 2:

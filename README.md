@@ -69,6 +69,7 @@ before, so `prefix` `w` `enter` goes back and forth between two windows. In the 
 | `n` | new window |
 | `x` | close the window, or remove the device, after a question |
 | `c` | settings: animation and devices |
+| `e` | in the settings: the config in your editor; what you save takes effect when you close it |
 | `esc` `q` | back, exit |
 | `prefix` `c`, `n`, `p`, `&` | as in tmux: new window, next, previous, close |
 
@@ -96,7 +97,8 @@ labels = no
 # tablet = 100.64.0.1, touch
 ```
 
-After changing colours or language, `tmux source-file ~/.tmux.conf`. `intercom --check` prints what it reads.
+The menu's settings open it with `e`, in the editor of tmux's `editor` option: `$EDITOR`, or
+`set -s editor "code --wait"` in `~/.tmux.conf`. An app like VS Code opens on the computer, so over SSH it is `vi`. If you change it elsewhere, `tmux source-file ~/.tmux.conf`. `intercom --check` prints what it reads.
 
 ## Themes
 
