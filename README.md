@@ -41,18 +41,30 @@ It sets the status bar, the mouse, the window names and `window-size latest`; ev
 
 ## From the phone and the tablet
 
-Any SSH or mosh app works. To land in the shared session at login, put this at the very top of the `~/.zshrc`
+Any SSH or mosh app works. To land in the shared session, `main`, at login, put this at the very top of the `~/.zshrc`
 (or `~/.bashrc`) of the computer:
 
 ```sh
-[[ -n $SSH_CONNECTION && -z $TMUX && -t 0 ]] && exec tmux new -A -s main
+[[ -n $SSH_CONNECTION && -z $TMUX && -t 0 ]] && exec intercom attach
 ```
 
 The windows fit the device used last. To turn on touch mode, open the menu from the device, press `c` (settings)
 and `ADD THIS DEVICE`: its name comes from Tailscale when you use it, and iPhones, iPads and Androids start in
 touch mode. Enter or a tap on a device changes its mode.
 
-With iTerm2 on the Mac the windows can be native tabs: set the profile's command to `tmux -CC new -A -D -s main`.
+With a clone, write the path of the script instead of `intercom`.
+
+## iTerm2 on the Mac
+
+Set the profile's command to `intercom attach`, with its full path. **Use iTerm native tabs?** is a question of the
+menu's settings, `iterm_tabs` in the config:
+
+- **yes** (default): the windows are iTerm's own tabs. All the devices are in sync: changing window on one changes it
+  on the others.
+- **no**: the Mac has the tab bar too, and each device stays on its own window. The windows are the same for all: one
+  opened or closed on a device appears or goes on the others.
+
+A change counts from the next connection.
 
 ## Keys
 
@@ -89,6 +101,8 @@ language = auto
 animation = 3d
 # the key that opens and closes the menu, by itself: C-Space, M-w, F5...; empty = none
 key = C-Space
+# on the Mac: yes = iTerm native tabs, all the devices in sync; no = the tab bar, each device on its own window
+iterm_tabs = yes
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
 

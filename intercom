@@ -12,7 +12,9 @@ tmux.conf calls it:
                                            within 4 seconds closes the window
 and the popup runs `intercom menu CLIENT SESSION`.
 
-By hand: intercom --version, intercom --check (self-checks, then what it sees; changes nothing).
+By hand, or from a login and from iTerm's profile:
+    intercom attach                        open the shared windows on this device
+    intercom --version, intercom --check   (self-checks, then what it sees; changes nothing)
 Config: ~/.config/intercom/config.ini, or lobby's when only that one exists; README has the keys.
 Python 3 standard library only (tested on 3.9). Every tmux path exits 0: run-shell would print
 an error on the screen of another device.
@@ -49,6 +51,13 @@ IT = {  # English text -> Italian; {names} must match
     "exit": "esci", "back": "indietro", "settings": "impostazioni", "search": "cerca",
     "edit config": "modifica config",
     "nothing found": "niente con questo nome",
+    "ITERM NATIVE TABS?": "TAB NATIVI DI ITERM?", "yes, all in sync": "sì, tutti insieme",
+    "no, each its own": "no, ognuno il suo", "use iTerm native tabs?": "usare i tab nativi di iTerm?",
+    "from the next connection": "dal prossimo collegamento",
+    "yes: every device shows the same window, and moves with the others. no: the Mac has this bar "
+    "too, and each device stays on its own window.":
+        "sì: tutti i dispositivi mostrano la stessa finestra e si muovono insieme. no: anche il Mac ha questa barra, "
+        "e ogni dispositivo resta sulla sua finestra.",
     "touch": "touch", "keyboard": "tastiera",
     "ADD THIS DEVICE": "AGGIUNGI QUESTO DISPOSITIVO",
     "every other device: keyboard": "tutti gli altri dispositivi: tastiera",
@@ -95,6 +104,8 @@ language = auto
 animation = 3d
 # the key that opens and closes the menu, by itself: C-Space, M-w, F5...; empty = none
 key = C-Space
+# on the Mac: yes = iTerm native tabs, all the devices in sync; no = the tab bar, each device on its own window
+iterm_tabs = yes
 # with Arturo: tab names of 1 to 3 words, written by Claude Haiku (uses your Claude plan)
 labels = no
 
@@ -103,7 +114,7 @@ labels = no
 # tablet = 100.64.0.1, touch
 """  # the config `edit` starts from when there is none: the defaults, as in the README
 DEFAULTS = {"theme": "claude", "accent": "", "language": "auto", "animation": "3d"}  # lobby's config has them too
-OWN_DEFAULTS = {"labels": "no", "key": "C-Space"}
+OWN_DEFAULTS = {"labels": "no", "key": "C-Space", "iterm_tabs": "yes"}
 
 
 def load_config():
@@ -697,6 +708,42 @@ def edit(client=""):
             tmux("source-file", path)
 
 
+# ── one session, many devices ─────────────────────────────────────────────────────────
+
+MAIN = "main"  # the shared session
+
+
+def iterm_tabs(cfg):
+    return cfg.get("intercom", "iterm_tabs").strip().lower() != "no"
+
+
+def attach():
+    """Opens the shared windows on this device, for the login of a phone and for iTerm's profile.
+    With iTerm native tabs everybody is in the same session, so all the devices show the same window. Without, each
+    one has a session of its own in the group of the shared one: the same windows, but its own current one."""
+    if os.environ.get("TMUX"):
+        sys.exit("intercom attach: already in tmux")
+    tm = shutil.which("tmux") or sys.exit("intercom attach: tmux not found")
+    go = lambda *args: os.execv(tm, ["tmux", *args])
+    if iterm_tabs(load_config()):
+        if os.environ.get("TERM_PROGRAM") == "iTerm.app" and not os.environ.get("SSH_CONNECTION"):
+            go("-CC", "new-session", "-A", "-D", "-s", MAIN)
+        go("new-session", "-A", "-s", MAIN)
+    if subprocess.run([tm, "has-session", "-t", f"={MAIN}"], capture_output=True).returncode:
+        tmux("new-session", "-d", "-s", MAIN)
+    tmux("set", "-t", f"={MAIN}:", "destroy-unattached", "off")
+    # iTerm's native tabs, still open since before the change, get confused by the other sessions of a group
+    if "1" in tmux("list-clients", "-F", "#{client_control_mode}").split():
+        go("attach-session", "-t", f"={MAIN}")
+    go("new-session", "-t", MAIN, ";", "set", "destroy-unattached", "on")
+
+
+def group(session):
+    """The name of the shared session, for one that a device has of its own."""
+    out = tmux("display", "-p", "-t", f"={session}:", "#{?session_group,#{session_group},#{session_name}}")
+    return out.strip() or session
+
+
 # ── behind the menu ───────────────────────────────────────────────────────────────────
 
 BOLD, FAINT, ITALIC, UNDERLINE, REVERSE = 1, 2, 4, 8, 16
@@ -897,6 +944,7 @@ def popup(client, session):
 class Menu:
     def __init__(self, screen, client, session):
         self.screen, self.client, self.session = screen, client, session
+        self.name = group(session)
         self.cfg = load_config()
         self.addr = client_address(client)
         self.page = "windows"  # or "settings"
@@ -962,7 +1010,7 @@ class Menu:
             self.items = [None] + self.wins  # None = + NEW WINDOW
         else:
             table = devices(self.cfg)
-            self.items = [("anim",)] + [("device", name) for name in table]
+            self.items = [("anim",)] + [("iterm",)] * (sys.platform == "darwin") + [("device", name) for name in table]
             if self.addr and not any(a == self.addr for a, _ in table.values()):
                 self.items.append(("add", self.addr))
 
@@ -1086,6 +1134,10 @@ class Menu:
         elif item[0] == "anim":
             title, sub, text = T("animation"), "", T("The intercom below: 3D in colour, still, braille dots or none. "
                                                      "The same on every device.")
+        elif item[0] == "iterm":
+            title, sub, text = T("use iTerm native tabs?"), "", T(
+                "yes: every device shows the same window, and moves with the others. no: the Mac has this bar "
+                "too, and each device stays on its own window.")
         elif item[0] == "add":
             title, sub, text = T("this device"), item[1], T("Adds it with its Tailscale name; touch for an "
                                                              "iPhone, an iPad or an Android.")
@@ -1118,7 +1170,7 @@ class Menu:
         date = f"{day} {now.tm_mday} {month}" if LANG == "it" else f"{day} {month} {now.tm_mday}"
         n = len(self.wins)
         what = T("{n} window" if n == 1 else "{n} windows", n=n) if self.page == "windows" else T("settings")
-        info, clock = f"{self.session} · {what}", f"{date} · {hhmm}  "
+        info, clock = f"{self.name} · {what}", f"{date} · {hhmm}  "
         room = w - len("  ◆ intercom   ")
         if room < len(info) + len(clock) + 2:
             clock = f"{hhmm}  " if room >= len(info) + 9 else ""
@@ -1190,6 +1242,9 @@ class Menu:
             self.put(mid, x + 2, "●", c(GREEN))
         self.draw_x(y, tall, lw, sel, item)
 
+    def iterm_value(self):
+        return T("yes, all in sync" if iterm_tabs(self.cfg) else "no, each its own")
+
     def draw_device(self, y, tall, lw, item, sel):
         table = devices(self.cfg)
         if self.folders and tall == 3:
@@ -1198,6 +1253,8 @@ class Menu:
             elif item[0] == "anim":
                 value = T(ANIMATIONS.get(self.cfg.get(LOOK, "animation"), "none"))
                 self.draw_tab(y, lw, item, sel, T("ANIMATION"), f"‹ {value} ›")
+            elif item[0] == "iterm":
+                self.draw_tab(y, lw, item, sel, T("ITERM NATIVE TABS?"), f"‹ {self.iterm_value()} ›")
             else:
                 addr, mode = table[item[1]]
                 self.draw_tab(y, lw, item, sel, item[1] + (" ●" if addr == self.addr else ""), f"‹ {T(mode)} ›", x=True)
@@ -1205,11 +1262,15 @@ class Menu:
         c = lambda role, bold=False: self.color(role, sel, bold)
         mid = self.row_bar(y, tall, lw, sel)
         # the name in the accent colour, the value in a column after the longest name
-        col = 3 + min(20, max([len(T("ANIMATION"))] + [len(n) for n in table])) + 2
+        col = 3 + min(20, max(len(n) for n in [T("ANIMATION"), T("ITERM NATIVE TABS?"), *table])) + 2
         if item[0] == "anim":
             self.put(mid, 3, T("ANIMATION"), c(ACCENT, True))
             value = T(ANIMATIONS.get(self.cfg.get(LOOK, "animation"), "none"))
             self.put(mid, col, f"‹ {value} ›", c(TEXT, True), width=lw - col - 2)
+            return
+        if item[0] == "iterm":
+            self.put(mid, 3, T("ITERM NATIVE TABS?"), c(ACCENT, True))
+            self.put(mid, col, f"‹ {self.iterm_value()} ›", c(TEXT, True), width=lw - col - 2)
             return
         if item[0] == "add":
             x = self.put(mid, 3, "+  " + T("ADD THIS DEVICE"), c(ACCENT, True))
@@ -1355,6 +1416,9 @@ class Menu:
             style = self.cfg.get(LOOK, "animation")
             style = styles[(styles.index(style) + 1) % len(styles) if style in styles else 0]
             self.save(T("saved"), LOOK, "animation", style)
+            return
+        if item[0] == "iterm":
+            self.save(T("from the next connection"), "intercom", "iterm_tabs", "no" if iterm_tabs(self.cfg) else "yes")
             return
         if item[0] == "add":
             addr = item[1]
@@ -1554,7 +1618,7 @@ class Menu:
             pos = self.row_at[my]
             item = self.items[pos]
             self.cur = pos
-            removable = item is not None and item[0] not in ("anim", "add")
+            removable = item is not None and item[0] not in ("anim", "iterm", "add")
             if removable and mx >= self.lw - 12:  # the "X", or the question it turned into
                 if not (armed and armed[0] == item and time.monotonic() - armed[1] < 4):
                     self.armed = (item, time.monotonic())  # first tap: ask, in place
@@ -1689,6 +1753,8 @@ if __name__ == "__main__":
             edit(*args[:1])
         elif cmd == "close" and len(args) == 3:
             close_tab(*args)
+        elif cmd == "attach":
+            attach()
         elif cmd == "menu" and len(args) == 2:
             os.environ.setdefault("ESCDELAY", "25")
             curses.wrapper(menu, *args)
