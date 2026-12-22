@@ -19,7 +19,7 @@ an error on the screen of another device.
 import colorsys, configparser, curses, json, math, os, re, shlex, shutil, subprocess, sys, textwrap, time
 from pathlib import Path
 
-__version__ = "0.1.0"  # bump it and push to main: CI checks the script and publishes the release
+__version__ = "0.2.0"  # bump it and push to main: CI checks the script and publishes the release
 
 HOME = Path.home()
 CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")

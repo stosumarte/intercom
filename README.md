@@ -95,7 +95,7 @@ After changing colours or language, `tmux source-file ~/.tmux.conf`. `intercom -
 ```
   ▁▁▁
   ━━━  ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄   ╺╋╸
-  ▔▔▔  ▄ ~/site ▀▄▀  ~/bakery     ▄ ~/notes ▀▄▀▄▀▄▀▄▀▄
+  ▔▔▔  ▄ site ▀▄▀▄▀  bakery       ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄
 ```
 
 To install a theme, put its file in `~/.config/intercom/themes/` and its name, without `.ini`, in the config.
