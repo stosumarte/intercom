@@ -129,7 +129,7 @@ checkerboard:
 
 ```
 
-   ≡   ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄   ╺╋╸
+   ≡   ▄ website ▀▄  bakery    ×  ▄ notes ▀▄▀▄▀▄▀▄▀▄▀▄    +
        ▄ 0 site ▀▄▀  1 bakery     ▄ 2 notes ▀▄▀▄▀▄▀▄▀▄
 ```
 

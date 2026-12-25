@@ -170,8 +170,10 @@ def mode_of(cfg, addr):
 
 def client_address(client):
     """The address a tmux client connects from: SSH_CONNECTION in its environment (SSH and mosh), "" if local."""
-    pid = tmux("display", "-p", "-c", client, "#{client_pid}").strip()
-    if not pid.isdigit():
+    # not `display -c`: for a client that isn't on the current session it answers with another one
+    pids = dict(line.split("\t") for line in tmux("list-clients", "-F", "#{client_name}\t#{client_pid}").splitlines())
+    pid = pids.get(client)
+    if not pid:
         return ""
     env = subprocess.run(["ps", "eww", "-o", "command=", "-p", pid], capture_output=True, text=True).stdout
     m = re.search(r"\bSSH_CONNECTION=(\S+)", env)
